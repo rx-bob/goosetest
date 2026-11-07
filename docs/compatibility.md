@@ -1,7 +1,12 @@
 # Compiler and style contract
 
-The initial supported baseline is **Goose v2026.3 on macOS arm64**. No compiler
-upgrade is required. These checks were run on 2026-10-26 using:
+The current verified compiler baseline is Goose v2026.4 on Linux x86_64. See the
+[v2026.4 migration record](upgrading_goose_v2026.4.md) for compiler identity,
+commands, results and platform limits.
+
+## Historical v2026.3 baseline
+
+The original compatibility checks were run on 2026-10-26 using:
 
 - Installation: `/Users/bob/.local/share/goose/v2026.3/goose-v2026.3-macos-arm64/goose`.
 - Launcher: `/Users/bob/.local/bin/goose`, a symlink to that installation.
@@ -11,7 +16,7 @@ upgrade is required. These checks were run on 2026-10-26 using:
 - Formatter SHA-256: `5b20384de5c3327444f1bfb2bd067aed8a679eb9c67bafb6255ad43123ac694d`.
 - Native build selected clang 17.0.0. Other platforms remain unverified.
 
-Use `goose version`, `goose --help`, `goose check FILE`, and
+That compiler's supported commands were `goose version`, `goose --help`, `goose check FILE`, and
 `goose build --debug FILE -o OUTPUT`. This release rejects `goose --version`.
 `-o` has no long-form equivalent. Set `GOOSE_HOME` to an owned temporary directory
 when isolating compiler caches. Debug native builds are the supported test path.
@@ -109,11 +114,12 @@ failure contracts and self-hosting separately from these compiler probes.
 
 ## Reproduce the supported developer workflow
 
-Prerequisites on `PATH`: the pinned `goose` compiler, Apple command-line tools
-with `clang`, Ruby, `goosefmt`, and Task. Use an unprivileged user because
-permission-denial checks must actually fail access. Native adapter support has
-been verified only on macOS arm64; do not infer Linux or Windows support from
-the runtime's standard-library-only design.
+Prerequisites on `PATH`: the pinned `goose` compiler, `clang`, Ruby, `goosefmt`,
+and Task. Linux in-process compilation also needs libc development headers. Use
+an unprivileged user because permission-denial checks must actually fail access.
+Native adapter support has
+been verified on macOS arm64 with v2026.3 and Linux x86_64 with v2026.4; Windows
+remains unverified.
 
 From a clean checkout's root:
 

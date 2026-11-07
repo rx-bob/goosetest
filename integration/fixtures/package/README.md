@@ -14,10 +14,10 @@ case. A marker inside the final test body proves later execution independently
 of the framework's summary. Expected failure status is exactly 1, not merely any
 nonzero status; a runtime abort cannot count as a successful regression check.
 
-Run from the repository root with the pinned Goose v2026.3 compiler and installed
-`goosefmt`. This external bootstrap procedure supplies process launching until
-the native process adapter and independent verifier stories are implemented.
-No new subprocess/native dependency is added to the runtime or checker.
+Run from the repository root with the pinned Goose v2026.4 compiler and installed
+`goosefmt`. This regression deliberately keeps its own shell-based bootstrap so
+the package assertions and exit status remain independent of goosetest's native
+process adapter. The assertion runtime gains no subprocess or native dependency.
 
 ```sh
 (

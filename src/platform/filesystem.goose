@@ -7,23 +7,23 @@ let SYMLINK = 3;
 let OTHER = 4;
 let READ_LIMIT = -1000001;
 
-extern "gt_fs_open_project" fn open_project(path: const u8[:]) -> i32;
+extern fn open_project(path: const u8[:]) -> i32 = "gt_fs_open_project";
 
-extern "gt_fs_close_project" fn close_project(fd: i32) -> i32;
+extern fn close_project(fd: i32) -> i32 = "gt_fs_close_project";
 
-extern "gt_fs_kind" fn kind(fd: i32, name: const u8[:]) -> i32;
+extern fn kind(fd: i32, name: const u8[:]) -> i32 = "gt_fs_kind";
 
 // Directory handles own one descriptor and must be closed exactly once.
-extern "gt_fs_open_directory" fn open_directory(parent: i32, name: const u8[:]) -> i64;
+extern fn open_directory(parent: i32, name: const u8[:]) -> i64 = "gt_fs_open_directory";
 
-extern "gt_fs_directory_fd" fn directory_fd(handle: i64) -> i32;
+extern fn directory_fd(handle: i64) -> i32 = "gt_fs_directory_fd";
 
 // Appends one raw name; 0 means EOF, positive means kind, negative means error.
-extern "gt_fs_next" fn next(handle: i64, name: u8[>..]&) -> i32;
+extern fn next(handle: i64, name: u8[>..]&) -> i32 = "gt_fs_next";
 
-extern "gt_fs_close_directory" fn close_directory(handle: i64) -> i32;
+extern fn close_directory(handle: i64) -> i32 = "gt_fs_close_directory";
 
 // Appends at most budget bytes. Callers discard scratch on any nonzero result.
-extern "gt_fs_read" fn read(parent: i32, name: const u8[:], out: u8[>..]&, budget: i64) -> i32;
+extern fn read(parent: i32, name: const u8[:], out: u8[>..]&, budget: i64) -> i32 = "gt_fs_read";
 
-extern "gt_fs_missing" fn missing(result: i32) -> i32;
+extern fn missing(result: i32) -> i32 = "gt_fs_missing";

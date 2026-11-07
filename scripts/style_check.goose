@@ -67,7 +67,7 @@ fn open_handle(path: u8[:]) -> i64 {
     let name = path[split + 1..];
     let fd = filesystem::open_project(parent);
     if fd < 0 {
-        return fd as i64;
+        return fd;
     }
     let handle = filesystem::open_directory(fd, name);
     if filesystem::close_project(fd) != 0 {
@@ -107,7 +107,7 @@ fn next_path(fd: i32, handle: i64, path: u8[:], child: u8[..4096]&) -> i32 {
     var name: u8[>..] = [];
     let next = filesystem::next(handle, name);
     if next <= 0 {
-        return next as i32;
+        return next;
     }
     if path.len + 1 + name.len > 4096 {
         return -1;

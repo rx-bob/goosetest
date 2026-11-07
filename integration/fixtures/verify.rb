@@ -42,7 +42,7 @@ def run_owned(label, argv, env, work)
     end
     size = File.size(output.path)
     problem = 'parent output budget exceeded' if size > MAX_LOG_BYTES
-    text = File.binread(output.path, MAX_LOG_BYTES).to_s.force_encoding('UTF-8').scrub
+    text = File.binread(output.path, MAX_LOG_BYTES).to_s.dup.force_encoding('UTF-8').scrub
     return_code = status.exitstatus || (128 + status.termsig.to_i)
     if problem || return_code != 0
       raise FixtureSupport::Failure, "#{label}: #{problem || "exit #{return_code}"}\n#{text}"

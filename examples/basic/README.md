@@ -1,7 +1,7 @@
 # Basic package consumer
 
 This example imports the actual goosetest package. Its default tests all pass.
-Use the pinned Goose v2026.3 compiler on macOS arm64; no native sidecar or
+Use the pinned Goose v2026.4 compiler; no native sidecar or
 third-party runtime library is required.
 
 From the repository root:

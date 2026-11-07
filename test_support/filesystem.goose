@@ -6,13 +6,13 @@ import std;
 
 import src.discovery.model;
 
-extern "gt_test_symlink" fn symlink(target: const u8[:], path: const u8[:]) -> i32;
+extern fn symlink(target: const u8[:], path: const u8[:]) -> i32 = "gt_test_symlink";
 
-extern "gt_test_chmod" fn chmod(path: const u8[:], mode: i32) -> i32;
+extern fn chmod(path: const u8[:], mode: i32) -> i32 = "gt_test_chmod";
 
-extern "gt_test_unprivileged" fn unprivileged() -> i32;
+extern fn unprivileged() -> i32 = "gt_test_unprivileged";
 
-extern "gt_test_fd_count" fn fd_count() -> i64;
+extern fn fd_count() -> i64 = "gt_test_fd_count";
 
 fn project(parent: u8[:], name: u8[:]) -> u8[>..] {
     let root = str(parent, "/", name);

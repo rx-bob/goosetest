@@ -14,12 +14,11 @@ the caller's original environment. If inherited environment data exceeds its
 entry or byte bound, the stage is rejected before spawn. All duplicate inherited
 `GOOSE_HOME` entries are replaced by the single cache value.
 
-The available baseline is macOS arm64 with Goose v2026.3, using `posix_spawn`,
-`posix_spawn_file_actions_addchdir_np`, process groups and monotonic time. Other
-platforms deliberately fail native compilation until a separate implementation is
-verified. `src/platform/process.goose` is the sole canonical foreign declaration;
-`native/process.c` is linked explicitly by executable `.build` sidecars, including
-`main.build`. The public assertion facade imports neither module. Compiler cache
+The current baseline is Linux x86_64 with Goose v2026.4. The adapter uses
+`posix_spawn`, `posix_spawn_file_actions_addchdir_np`, process groups and
+monotonic time. `src/platform/process.goose` is the sole canonical foreign
+declaration; `native/process.c` is linked explicitly by executable `.build`
+sidecars, including `main.build`. The public assertion facade imports neither module. Compiler cache
 overrides use a bounded copied environment and preserve normal PATH lookup; test
 execution uses the inherited environment without the compiler override.
 

@@ -97,7 +97,7 @@ exceeds them, the per-file limit is reported first.
 
 ## Filesystem boundary
 
-The initial supported environment remains macOS arm64 with Goose v2026.3.
+The compiler and test workflow are verified on Linux x86_64 with Goose v2026.4.
 `src/platform/filesystem.goose` contains the single canonical set of externs;
 `native/filesystem.c` uses system APIs only. The installed stdlib's newline-delimited,
 unbounded directory listing and whole-file reader cannot enforce this contract.

@@ -4,7 +4,8 @@ tasks:
   build:
     desc: Build the supported debug CLI in build/goosetest
     cmds:
-      - goose run scripts/prepare.goose --debug
+      - goose build scripts/prepare.goose --debug -o build/prepare
+      - build/prepare
       - goose build scripts/build.goose --debug -o build/build
       - build/build
   install:
@@ -16,7 +17,8 @@ tasks:
   test:
     desc: Run self-hosted tests and all independent regression oracles
     cmds:
-      - goose run scripts/prepare.goose --debug
+      - goose build scripts/prepare.goose --debug -o build/prepare
+      - build/prepare
       - goose build scripts/verify.goose --debug -o build/verify
       - build/verify
   example:

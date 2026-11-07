@@ -7,13 +7,13 @@ import std;
 import goosetest;
 import src.platform.process;
 
-extern "gt_selfhost_prepare" fn native_prepare() -> i32;
+extern fn native_prepare() -> i32 = "gt_selfhost_prepare";
 
-extern "gt_selfhost_root_length" fn native_root_length() -> i64;
+extern fn native_root_length() -> i64 = "gt_selfhost_root_length";
 
-extern "gt_selfhost_root_byte" fn native_root_byte(index: i64) -> i32;
+extern fn native_root_byte(index: i64) -> i32 = "gt_selfhost_root_byte";
 
-extern "gt_selfhost_cleanup" fn native_cleanup() -> i32;
+extern fn native_cleanup() -> i32 = "gt_selfhost_cleanup";
 
 fn root() -> u8[>..] {
     let length = native_root_length();

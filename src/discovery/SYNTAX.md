@@ -90,7 +90,7 @@ inventory limits apply independently before syntax scanning.
 
 ## Verification
 
-From the repository root with Goose v2026.3, choose a temporary cache/output path:
+From the repository root with Goose v2026.4, choose a temporary cache/output path:
 
 ```sh
 goose build --debug main.goose -o /tmp/goosetest

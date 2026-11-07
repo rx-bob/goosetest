@@ -1,4 +1,4 @@
-// Compiler v2026.3 supports -o only; no long --output spelling exists.
+// Use -o for the compiler's output path.
 
 import goosetest from "..";
 

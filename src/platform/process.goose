@@ -1,4 +1,4 @@
-// Canonical synchronous process boundary for the single-threaded macOS CLI.
+// Canonical synchronous process boundary for the single-threaded POSIX CLI.
 namespace process;
 
 enum Outcome {
@@ -34,10 +34,10 @@ struct NativeResult {
     cleanup_error: i64 = 0,
 }
 
-extern "gt_process_run" fn native_run(
+extern fn native_run(
     argv: const u8[:], cwd: const u8[:], goose_home: const u8[:], deadline_ms: i64, grace_ms: i64,
     result: NativeResult&
-);
+) = "gt_process_run";
 
 // argv includes executable at index zero; no shell interpretation or implicit shell fallback.
 fn run(argv: const u8[:][:], cwd: u8[:], limits: Limits = Limits {

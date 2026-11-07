@@ -1,7 +1,10 @@
 // Finite hostile child tree for independently observed CLI cancellation/deadline checks.
+#define _POSIX_C_SOURCE 200809L
+
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 void gt_pipeline_wait(void) {
