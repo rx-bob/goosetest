@@ -1,3 +1,4 @@
+#include <sys/types.h>
 // Purpose-built process oracle; never linked into the production adapter.
 #define _DARWIN_C_SOURCE
 #include <signal.h>

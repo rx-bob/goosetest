@@ -1,4 +1,5 @@
-// Synchronous macOS stage ownership: direct argv, explicit cwd, bounded group termination.
+// Synchronous stage ownership: direct argv, explicit cwd, bounded group termination.
+#define _GNU_SOURCE
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
@@ -9,13 +10,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#if defined(__APPLE__)
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#elif defined(__linux__)
+#include <dirent.h>
+#include <stdio.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
-#if !defined(__APPLE__) || !defined(__aarch64__)
-#error "goosetest process adapter currently supports macOS arm64 only"
+#if !(defined(__APPLE__) && defined(__aarch64__)) && !defined(__linux__)
+#error "goosetest process adapter supports macOS arm64 and Linux only"
 #endif
 
 extern char **environ;
@@ -194,14 +200,20 @@ static int spawn_stage(pid_t *pid, char **argv, char **environment, const char *
     if (!error) error = posix_spawnattr_setsigmask(&attributes, &mask);
     if (!error) error = posix_spawnattr_setsigdefault(&attributes, &defaults);
     if (!error) error = posix_spawnattr_setpgroup(&attributes, 0);
-    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
-        | POSIX_SPAWN_CLOEXEC_DEFAULT;
+    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+#if defined(__APPLE__)
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
     if (!error) error = posix_spawnattr_setflags(&attributes, flags);
     if (!error) error = posix_spawn_file_actions_addchdir_np(&actions, cwd);
+    #if defined(__APPLE__)
     for (int fd = 0; fd < 3 && !error; ++fd) {
         if (fcntl(fd, F_GETFD) >= 0) error = posix_spawn_file_actions_addinherit_np(&actions, fd);
         else if (errno != EBADF) error = errno;
     }
+    #else
+    if (!error) error = posix_spawn_file_actions_addclosefrom_np(&actions, 3);
+    #endif
     if (!error) error = spawn_direct(pid, argv, environment, &actions, &attributes, end);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
@@ -211,6 +223,7 @@ static int spawn_stage(pid_t *pid, char **argv, char **environment, const char *
 
 // Darwin reports EPERM for a group containing only unreaped zombies. Verify that
 // condition rather than hiding a genuine permissions failure on a live member.
+#if defined(__APPLE__)
 static int group_is_dead(pid_t group) {
     enum { CAPACITY = 4096 };
     struct kinfo_proc *members = calloc(CAPACITY, sizeof *members);
@@ -229,6 +242,38 @@ static int group_is_dead(pid_t group) {
     free(members);
     return valid && leader;
 }
+
+#else
+// A killed Linux process can remain as a zombie after its parent exits. Scan
+// procfs and only confirm cleanup if every observed group member is a zombie.
+static int group_is_dead(pid_t group) {
+    DIR *proc = opendir("/proc");
+    if (!proc) return 0;
+    int valid = 1, leader = 0;
+    struct dirent *entry;
+    while ((entry = readdir(proc))) {
+        char *end;
+        long pid = strtol(entry->d_name, &end, 10);
+        if (!*entry->d_name || *end || pid <= 0) continue;
+        char path[64], line[4096];
+        if (snprintf(path, sizeof path, "/proc/%ld/stat", pid) >= (int)sizeof path) { valid = 0; break; }
+        FILE *file = fopen(path, "r");
+        if (!file) { if (errno == ENOENT || errno == ESRCH) continue; valid = 0; break; }
+        if (!fgets(line, sizeof line, file)) { fclose(file); valid = 0; break; }
+        fclose(file);
+        char *tail = strrchr(line, ')');
+        char state;
+        long parent, pgrp;
+        if (!tail || sscanf(tail + 1, " %c %ld %ld", &state, &parent, &pgrp) != 3) { valid = 0; break; }
+        if (pgrp == group) {
+            if (pid == group) leader = 1;
+            if (state != 'Z' && state != 'X') { valid = 0; break; }
+        }
+    }
+    closedir(proc);
+    return valid && leader;
+}
+#endif
 
 static void signal_group(pid_t pid, int number, gt_process_result *result) {
     if (kill(-pid, number) == 0 || errno == ESRCH) return;
