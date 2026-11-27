@@ -249,6 +249,14 @@ cache root are unsupported. Each invocation still builds its test binary.
 With `--offline`, a cold cache missing a dependency fails with status 2 and never
 reuses an older test binary.
 
+Coverage is on by default for `test`. `--coverage-output PATH` overrides the
+default `coverage/goose.json`; relative paths resolve from the project, missing
+parents are created, and the report is published atomically. `--no-coverage`
+disables collection and report writing and conflicts with either other coverage
+option. `--coverage-strict` turns coverage failures into status 2; without it,
+coverage failures warn and preserve the test status. All three flags require
+`test`.
+
 Status 0 means completed passing tests, 1 means ordinary assertion failures,
 and 2 means usage, validation, generation, artifacts, compiler, fatal runtime,
 process, deadline or incomplete execution. Cancellation preserves 128+signal.

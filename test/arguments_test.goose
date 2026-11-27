@@ -152,6 +152,87 @@ fn test_cache_root_option(outer: goosetest::Test&) {
     invalid(["test", "--cache-root", long_path]);
 }
 
+fn test_coverage_defaults(outer: goosetest::Test&) {
+    var project: u8[>..] = [];
+    var options = arguments::new_options(project);
+    arguments::consume(options, "test");
+    arguments::finish(options);
+    assert(options.error.len == 0);
+    assert(options.coverage_output == "coverage/goose.json");
+    assert(!options.coverage_output_seen);
+    assert(!options.no_coverage);
+    assert(!options.coverage_strict);
+    outer.assert_contains("--coverage-output", arguments::help_text());
+    outer.assert_contains("--no-coverage", arguments::help_text());
+    outer.assert_contains("--coverage-strict", arguments::help_text());
+    outer.assert_contains("coverage/goose.json", arguments::help_text());
+}
+
+fn test_coverage_output(outer: goosetest::Test&) {
+    var project: u8[>..] = [];
+    var options = arguments::new_options(project);
+    arguments::consume(options, "test");
+    arguments::consume(options, "--coverage-output");
+    arguments::consume(options, "reports/coverage.json");
+    arguments::finish(options);
+    assert(options.error.len == 0);
+    assert(options.coverage_output == "reports/coverage.json");
+    assert(options.coverage_output_seen);
+    assert(!options.no_coverage);
+    var long_path: u8[>..] = [];
+    for index in 0..4097 {
+        long_path.push('a');
+    }
+    invalid(["test", "--coverage-output", long_path]);
+    var max_path: u8[>..] = [];
+    for index in 0..4096 {
+        max_path.push('a');
+    }
+    var max_project: u8[>..] = [];
+    var max_options = arguments::new_options(max_project);
+    arguments::consume(max_options, "test");
+    arguments::consume(max_options, "--coverage-output");
+    arguments::consume(max_options, max_path);
+    arguments::finish(max_options);
+    assert(max_options.error.len == 0);
+    assert(max_options.coverage_output.len == 4096);
+}
+
+fn test_no_coverage_conflicts(outer: goosetest::Test&) {
+    var project: u8[>..] = [];
+    var options = arguments::new_options(project);
+    arguments::consume(options, "test");
+    arguments::consume(options, "--no-coverage");
+    arguments::finish(options);
+    assert(options.error.len == 0);
+    assert(options.no_coverage);
+    assert(!options.coverage_strict);
+    assert(options.coverage_output == "coverage/goose.json");
+    invalid(["test", "--no-coverage", "--no-coverage"]);
+    invalid(["test", "--coverage-strict", "--coverage-strict"]);
+    invalid(["test", "--coverage-output", "a", "--coverage-output", "b"]);
+    invalid(["test", "--no-coverage", "--coverage-output", "a"]);
+    invalid(["test", "--coverage-output", "a", "--no-coverage"]);
+    invalid(["test", "--no-coverage", "--coverage-strict"]);
+    invalid(["test", "--coverage-strict", "--no-coverage"]);
+    invalid(["test", "--coverage-output"]);
+    invalid(["test", "--coverage-output", ""]);
+    invalid(["test", "--coverage-output", "--strict"]);
+    invalid(["test", "--coverage-output", "bad\0path"]);
+}
+
+fn test_coverage_requires_test(outer: goosetest::Test&) {
+    invalid(["list", "--no-coverage"]);
+    invalid(["check-mirror", "--no-coverage"]);
+    invalid(["--help", "--no-coverage"]);
+    invalid(["list", "--coverage-output", "report.json"]);
+    invalid(["check-mirror", "--coverage-output", "report.json"]);
+    invalid(["--help", "--coverage-output", "report.json"]);
+    invalid(["list", "--coverage-strict"]);
+    invalid(["check-mirror", "--coverage-strict"]);
+    invalid(["--help", "--coverage-strict"]);
+}
+
 fn test_execution_invalid(outer: goosetest::Test&) {
     invalid(["list", "--compiler", "goose"]);
     invalid(["check-mirror", "--run-timeout-seconds", "1"]);

@@ -15,6 +15,7 @@ enum Pending {
     Compiler,
     Profile,
     CacheRoot,
+    CoverageOutput,
     CompileTimeout,
     RunTimeout,
     Filter,
@@ -29,6 +30,12 @@ struct Options {
     project: u8[>..]&,
     compiler: u8[..4096] = [],
     cache_root: u8[..4096] = [],
+    coverage_output: u8[..4096] = [],
+    coverage_output_seen: bool = false,
+    no_coverage: bool = false,
+    no_coverage_seen: bool = false,
+    coverage_strict: bool = false,
+    coverage_strict_seen: bool = false,
     profile: Profile = Profile.Debug,
     filter: u8[..4096] = [],
     targets: u8[..4096] = [],
@@ -81,6 +88,21 @@ fn consume(options: Options&, value: u8[:]) {
     } else if value == "--cache-root" {
         expect_value(options, Pending.CacheRoot, options.cache_root_seen);
         options.cache_root_seen = true;
+    } else if value == "--coverage-output" {
+        expect_value(options, Pending.CoverageOutput, options.coverage_output_seen);
+        options.coverage_output_seen = true;
+    } else if value == "--no-coverage" {
+        if options.no_coverage_seen {
+            options.error = "--no-coverage may occur only once";
+        }
+        options.no_coverage_seen = true;
+        options.no_coverage = true;
+    } else if value == "--coverage-strict" {
+        if options.coverage_strict_seen {
+            options.error = "--coverage-strict may occur only once";
+        }
+        options.coverage_strict_seen = true;
+        options.coverage_strict = true;
     } else if value == "--compile-timeout-seconds" {
         expect_value(options, Pending.CompileTimeout, options.compile_timeout_seen);
         options.compile_timeout_seen = true;
@@ -223,6 +245,8 @@ fn consume_path_value(options: Options&, pending: Pending, value: u8[:]) {
     }
     if pending == Pending.Project {
         options.project.append(value);
+    } else if pending == Pending.CoverageOutput {
+        options.coverage_output.append(value);
     } else {
         options.compiler.append(value);
     }
@@ -330,6 +354,15 @@ fn finish(options: Options&) {
         options.error = "compiler, profile, cache-root, offline, timeout and fail-fast require test";
         return;
     }
+    if options.command != Command.Test
+        && (options.coverage_output_seen || options.no_coverage_seen || options.coverage_strict_seen) {
+        options.error = "coverage options require test";
+        return;
+    }
+    if options.no_coverage_seen && (options.coverage_output_seen || options.coverage_strict_seen) {
+        options.error = "--no-coverage conflicts with --coverage-output and --coverage-strict";
+        return;
+    }
     if options.command == Command.None && (options.target_count > 0 || options.target_all) {
         options.error = "target selection requires list, check-mirror or test";
         return;
@@ -344,6 +377,9 @@ fn finish(options: Options&) {
     }
     if !options.compiler_seen {
         options.compiler.append("goose");
+    }
+    if !options.coverage_output_seen {
+        options.coverage_output.append("coverage/goose.json");
     }
 }
 
@@ -368,6 +404,10 @@ Timeouts accept integers 1 through 86400; termination grace is 1 second.
 --filter TEXT                  Literal stable-ID substring for list/test; default empty (all).
 --suite unit|integration|all    Case kind for list/test; default all.
 --fail-fast                    Test only: finish case/suite cleanup, then stop further bodies.
+--coverage-output PATH         Test only: report path; default coverage/goose.json.
+--no-coverage                  Test only: disable coverage collection and report writing.
+--coverage-strict              Test only: coverage failure exits 2; default warns and preserves status.
+Coverage is on by default for test; failures warn unless --coverage-strict.
 Filter text is at most 4096 bytes; an explicit empty filter matches all IDs.
 --help        Show help; other arguments must still be valid. No project is scanned.
 
