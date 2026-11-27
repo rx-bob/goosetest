@@ -55,7 +55,7 @@ struct FileCoverage {
     summary: Summary = Summary {
         ..
     },
-    functions: FunctionCoverage[>..]&,
+    functions: const FunctionCoverage[:],
 }
 struct Warning {
     code: const u8[:] = "",
@@ -70,7 +70,7 @@ struct TargetCoverage {
     accuracy: Accuracy = Accuracy.Exact,
     status: TargetStatus = TargetStatus.NotRun,
     error: const u8[:] = "",
-    files: FileCoverage[>..]&,
+    files: const FileCoverage[:],
     summary: Summary = Summary {
         ..
     },
@@ -87,12 +87,12 @@ struct Report {
     fail_fast: bool = false,
     incomplete: bool = false,
     accuracy: Accuracy = Accuracy.Exact,
-    warnings: Warning[>..]&,
+    warnings: const Warning[:],
     summary: Summary = Summary {
         ..
     },
-    targets: TargetCoverage[>..]&,
-    files: FileCoverage[>..]&,
+    targets: const TargetCoverage[:],
+    files: const FileCoverage[:],
 }
 
 fn accuracy_text(value: Accuracy) -> const u8[:] {
@@ -235,7 +235,7 @@ fn sort_targets(targets: TargetCoverage[>..]&) {
     };
 }
 
-fn summarize(functions: FunctionCoverage[:]) -> Summary {
+fn summarize(functions: const FunctionCoverage[:]) -> Summary {
     var summary = Summary {
     };
     for entry in functions {
@@ -248,7 +248,7 @@ fn summarize(functions: FunctionCoverage[:]) -> Summary {
     return summary;
 }
 
-fn summarize_files(files: FileCoverage[:]) -> Summary {
+fn summarize_files(files: const FileCoverage[:]) -> Summary {
     var summary = Summary {
     };
     for file in files {
@@ -350,7 +350,7 @@ fn validate_target(target: TargetCoverage, limits: Limits) -> Error {
     return Error.None;
 }
 
-fn validate_warnings(warnings: Warning[:], limits: Limits) -> Error {
+fn validate_warnings(warnings: const Warning[:], limits: Limits) -> Error {
     if warnings.len > limits.max_warnings {
         return Error.WarningLimit;
     }
