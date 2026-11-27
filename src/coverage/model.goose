@@ -8,7 +8,7 @@ struct Limits {
     max_functions: i64 = 65536,
     max_name_bytes: i64 = 4096,
     max_warnings: i64 = 1024,
-    max_json_bytes: i64 = 67108864,
+    max_json_bytes: i64 = 8388608,
 }
 enum Accuracy {
     Exact,

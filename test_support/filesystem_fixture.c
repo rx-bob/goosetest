@@ -34,6 +34,15 @@ int32_t gt_test_chmod(gt_test_slice path, int32_t mode) {
     return chmod(name, (mode_t)mode) < 0 ? -errno : 0;
 }
 
+int32_t gt_test_mode(gt_test_slice path) {
+    char name[PATH_MAX];
+    int error = copy_path(path, name);
+    if (error) return -error;
+    struct stat info;
+    if (lstat(name, &info) < 0) return -errno;
+    return (int32_t)(info.st_mode & 0777);
+}
+
 int32_t gt_test_unprivileged(void) { return geteuid() != 0; }
 
 int64_t gt_test_fd_count(void) {

@@ -10,6 +10,8 @@ extern fn symlink(target: const u8[:], path: const u8[:]) -> i32 = "gt_test_syml
 
 extern fn chmod(path: const u8[:], mode: i32) -> i32 = "gt_test_chmod";
 
+extern fn mode(path: const u8[:]) -> i32 = "gt_test_mode";
+
 extern fn unprivileged() -> i32 = "gt_test_unprivileged";
 
 extern fn fd_count() -> i64 = "gt_test_fd_count";
