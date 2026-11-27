@@ -31,8 +31,9 @@ typedef struct {
 } gt_process_result;
 enum { GT_EXIT, GT_LAUNCH, GT_SIGNAL, GT_CANCEL, GT_DEADLINE, GT_SYSTEM, GT_INVALID };
 enum { GT_ARG_COUNT = 256, GT_ARG_BYTES = 65536, GT_CWD_BYTES = 4096, GT_ENV_COUNT = 4096,
-       GT_ENV_BYTES = 262144, GT_POLL_MS = 10 };
-enum { GT_SPAWN_CANCEL = -1, GT_SPAWN_DEADLINE = -2 };
+       GT_ENV_BYTES = 262144, GT_ENV_OVERRIDE_COUNT = 64, GT_ENV_OVERRIDE_BYTES = 65536,
+       GT_POLL_MS = 10 };
+enum { GT_SPAWN_CANCEL = -1, GT_SPAWN_DEADLINE = -2, GT_SPAWN_INVALID = -1000 };
 static volatile sig_atomic_t cancelled;
 // This API is deliberately serial and single-threaded; handlers belong to the CLI stage.
 static int active;
@@ -101,39 +102,89 @@ static int unpack(gt_process_slice packed, gt_process_slice cwd, char **argv,
     return 0;
 }
 
-static int environment_for_home(const char *home, size_t home_length, char ***environment,
-                                char ***owned_environment, char **owned_home) {
+static int override_matches(const char *entry, const char *name, size_t name_length) {
+    return !strncmp(entry, name, name_length) && entry[name_length] == '=';
+}
+
+static int environment_for(const char *home, size_t home_length, gt_process_slice overrides,
+                           char ***environment, char ***owned_environment, char **owned_home) {
     *owned_environment = NULL;
     *owned_home = NULL;
-    if (!home_length) {
-        *environment = environ;
-        return 0;
+    if (overrides.len < 0 || (overrides.len && !overrides.data)
+        || overrides.len > GT_ENV_OVERRIDE_BYTES) return EINVAL;
+    const char *override_entry[GT_ENV_OVERRIDE_COUNT];
+    size_t override_name[GT_ENV_OVERRIDE_COUNT];
+    size_t override_count = 0, override_bytes = 0;
+    size_t offset = 0;
+    while (offset < (size_t)overrides.len) {
+        if (override_count >= GT_ENV_OVERRIDE_COUNT) return E2BIG;
+        const char *entry = (const char *)overrides.data + offset;
+        size_t remaining = (size_t)overrides.len - offset;
+        size_t length = strnlen(entry, remaining);
+        if (length == remaining || length == 0) return EINVAL;
+        const char *equals = memchr(entry, '=', length);
+        if (!equals || equals == entry) return EINVAL;
+        size_t name_length = (size_t)(equals - entry);
+        for (size_t prior = 0; prior < override_count; ++prior) {
+            if (override_name[prior] == name_length
+                && !strncmp(override_entry[prior], entry, name_length)) return EINVAL;
+        }
+        override_entry[override_count] = entry;
+        override_name[override_count] = name_length;
+        override_count += 1;
+        override_bytes += length + 1;
+        offset += length + 1;
     }
+    if (override_bytes > GT_ENV_BYTES) return E2BIG;
     size_t count = 0, bytes = 0, scanned = 0;
     for (char **entry = environ; *entry; ++entry) {
         size_t length = strnlen(*entry, GT_ENV_BYTES - scanned + 1);
         if (length > GT_ENV_BYTES - scanned) return E2BIG;
         scanned += length + 1;
         if (scanned > GT_ENV_BYTES) return E2BIG;
-        if (!strncmp(*entry, "GOOSE_HOME=", 11)) continue;
+        if (home_length && !strncmp(*entry, "GOOSE_HOME=", 11)) continue;
+        int skip = 0;
+        for (size_t at = 0; at < override_count; ++at) {
+            if (override_matches(*entry, override_entry[at], override_name[at])) {
+                skip = 1;
+                break;
+            }
+        }
+        if (skip) continue;
         bytes += length + 1;
         if (++count >= GT_ENV_COUNT) return E2BIG;
     }
     static const char key[] = "GOOSE_HOME=";
-    size_t override_bytes = sizeof key - 1 + home_length + 1;
-    if (bytes > GT_ENV_BYTES - override_bytes) return E2BIG;
-    char **copy = calloc(count + 2, sizeof *copy);
+    size_t home_bytes = home_length ? sizeof key - 1 + home_length + 1 : 0;
+    if (bytes + override_bytes > GT_ENV_BYTES - home_bytes) return E2BIG;
+    if (!override_count && !home_length) {
+        *environment = environ;
+        return 0;
+    }
+    char **copy = calloc(count + override_count + (home_length ? 1 : 0) + 1, sizeof *copy);
     if (!copy) return ENOMEM;
     size_t used = 0;
     for (char **entry = environ; *entry; ++entry) {
-        if (strncmp(*entry, "GOOSE_HOME=", 11)) copy[used++] = *entry;
+        if (home_length && !strncmp(*entry, "GOOSE_HOME=", 11)) continue;
+        int skip = 0;
+        for (size_t at = 0; at < override_count; ++at) {
+            if (override_matches(*entry, override_entry[at], override_name[at])) {
+                skip = 1;
+                break;
+            }
+        }
+        if (!skip) copy[used++] = *entry;
     }
-    char *value = malloc(sizeof key - 1 + home_length + 1);
-    if (!value) { free(copy); return ENOMEM; }
-    memcpy(value, key, sizeof key - 1);
-    memcpy(value + sizeof key - 1, home, home_length);
-    value[sizeof key - 1 + home_length] = 0;
-    copy[used++] = value;
+    for (size_t at = 0; at < override_count; ++at) copy[used++] = (char *)override_entry[at];
+    char *value = NULL;
+    if (home_length) {
+        value = malloc(sizeof key - 1 + home_length + 1);
+        if (!value) { free(copy); return ENOMEM; }
+        memcpy(value, key, sizeof key - 1);
+        memcpy(value + sizeof key - 1, home, home_length);
+        value[sizeof key - 1 + home_length] = 0;
+        copy[used++] = value;
+    }
     copy[used] = NULL;
     *environment = copy;
     *owned_environment = copy;
@@ -185,9 +236,12 @@ static int spawn_direct(pid_t *pid, char **argv, char **environment, posix_spawn
     return denied ? EACCES : ENOENT;
 }
 
-static int spawn_stage(pid_t *pid, char **argv, char **environment, const char *cwd, int64_t end) {
+static int spawn_stage(pid_t *pid, char **argv, char **environment, const char *cwd,
+                       const char *output_path, int64_t end) {
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t actions;
+    int output_fd = -1;
+    int output_error = 0;
     int error = posix_spawnattr_init(&attributes);
     if (error) return error;
     error = posix_spawn_file_actions_init(&actions);
@@ -206,6 +260,15 @@ static int spawn_stage(pid_t *pid, char **argv, char **environment, const char *
 #endif
     if (!error) error = posix_spawnattr_setflags(&attributes, flags);
     if (!error) error = posix_spawn_file_actions_addchdir_np(&actions, cwd);
+    if (!error && output_path[0]) {
+        output_fd = open(output_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (output_fd < 0) {
+            output_error = errno;
+            error = output_error;
+        } else {
+            error = posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO);
+        }
+    }
     #if defined(__APPLE__)
     for (int fd = 0; fd < 3 && !error; ++fd) {
         if (fcntl(fd, F_GETFD) >= 0) error = posix_spawn_file_actions_addinherit_np(&actions, fd);
@@ -215,9 +278,11 @@ static int spawn_stage(pid_t *pid, char **argv, char **environment, const char *
     if (!error) error = posix_spawn_file_actions_addclosefrom_np(&actions, 3);
     #endif
     if (!error) error = spawn_direct(pid, argv, environment, &actions, &attributes, end);
+    if (output_fd >= 0) close(output_fd);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
     if (error) *pid = 0;
+    if (output_error) return GT_SPAWN_INVALID - output_error;
     return error;
 }
 
@@ -363,8 +428,42 @@ static void supervise(pid_t pid, int64_t end, int64_t grace, gt_process_result *
     if (cancelled) { result->kind = GT_CANCEL; result->signal = cancelled; result->exit_code = -1; }
 }
 
-void gt_process_run(gt_process_slice packed, gt_process_slice cwd, gt_process_slice home,
-                    int64_t deadline, int64_t grace, gt_process_result *result) {
+static void run_stage(gt_process_slice packed, gt_process_slice cwd, gt_process_slice home,
+                      gt_process_slice overrides, const char *output_path,
+                      int64_t deadline, int64_t grace, gt_process_result *result);
+
+static int parse_extras(gt_process_slice extras, gt_process_slice *overrides, char *output,
+                        size_t capacity) {
+    if (extras.len < 8 || !extras.data) return EINVAL;
+    uint64_t environment_length = 0;
+    memcpy(&environment_length, extras.data, 8);
+    if (environment_length > (uint64_t)(extras.len - 8)) return EINVAL;
+    int64_t output_length = extras.len - 8 - (int64_t)environment_length;
+    if (output_length < 0 || (size_t)output_length >= capacity) return ENAMETOOLONG;
+    const char *output_data = (const char *)extras.data + 8 + environment_length;
+    if (output_length && memchr(output_data, 0, (size_t)output_length)) return EINVAL;
+    if (output_length) memcpy(output, output_data, (size_t)output_length);
+    output[output_length] = 0;
+    overrides->data = extras.data + 8;
+    overrides->len = (int64_t)environment_length;
+    return 0;
+}
+
+void gt_process_run_env(gt_process_slice packed, gt_process_slice cwd, gt_process_slice extras,
+                        int64_t deadline, int64_t grace, gt_process_result *result) {
+    gt_process_slice overrides = {0};
+    char output_path[GT_CWD_BYTES + 1];
+    int error = parse_extras(extras, &overrides, output_path, sizeof output_path);
+    if (error) {
+        *result = (gt_process_result){GT_INVALID, -1, 0, error, 0, 0, 0};
+        return;
+    }
+    run_stage(packed, cwd, (gt_process_slice){0}, overrides, output_path, deadline, grace, result);
+}
+
+static void run_stage(gt_process_slice packed, gt_process_slice cwd, gt_process_slice home,
+                      gt_process_slice overrides, const char *output_path,
+                      int64_t deadline, int64_t grace, gt_process_result *result) {
     *result = (gt_process_result){GT_INVALID, -1, 0, 0, 0, 0, 0};
     if (deadline <= 0 || deadline > 86400000 || grace < 0 || grace > 60000) return;
     if (active) { result->kind = GT_SYSTEM; result->error = EBUSY; return; }
@@ -380,8 +479,8 @@ void gt_process_run(gt_process_slice packed, gt_process_slice cwd, gt_process_sl
     goose_home[home.len] = 0;
     char **environment = NULL, **owned_environment = NULL;
     char *owned_home = NULL;
-    result->error = environment_for_home(goose_home, (size_t)home.len, &environment,
-                                         &owned_environment, &owned_home);
+    result->error = environment_for(goose_home, (size_t)home.len, overrides, &environment,
+                                    &owned_environment, &owned_home);
     if (result->error) return;
     active = 1;
     cancelled = 0;
@@ -393,11 +492,16 @@ void gt_process_run(gt_process_slice packed, gt_process_slice cwd, gt_process_sl
         pid_t pid = 0;
         if (start < 0) { result->kind = GT_SYSTEM; result->error = errno; }
         else {
-            int spawned = spawn_stage(&pid, argv, environment, directory, start + deadline);
-            result->error = spawned > 0 ? spawned : 0;
-            result->kind = spawned > 0 ? GT_LAUNCH : GT_EXIT;
-            if (spawned == GT_SPAWN_CANCEL) result->kind = GT_CANCEL;
-            if (spawned == GT_SPAWN_DEADLINE) result->kind = GT_DEADLINE;
+            int spawned = spawn_stage(&pid, argv, environment, directory, output_path, start + deadline);
+            if (spawned < GT_SPAWN_DEADLINE) {
+                result->kind = GT_INVALID;
+                result->error = GT_SPAWN_INVALID - spawned;
+            } else {
+                result->error = spawned > 0 ? spawned : 0;
+                result->kind = spawned > 0 ? GT_LAUNCH : GT_EXIT;
+                if (spawned == GT_SPAWN_CANCEL) result->kind = GT_CANCEL;
+                if (spawned == GT_SPAWN_DEADLINE) result->kind = GT_DEADLINE;
+            }
             result->pid = pid;
             sigset_t running = scope.old_mask;
             sigdelset(&running, SIGINT);
@@ -416,4 +520,9 @@ void gt_process_run(gt_process_slice packed, gt_process_slice cwd, gt_process_sl
     active = 0;
     free(owned_home);
     free(owned_environment);
+}
+
+void gt_process_run(gt_process_slice packed, gt_process_slice cwd, gt_process_slice home,
+                    int64_t deadline, int64_t grace, gt_process_result *result) {
+    run_stage(packed, cwd, home, (gt_process_slice){0}, "", deadline, grace, result);
 }

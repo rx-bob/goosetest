@@ -3,16 +3,20 @@
 `process::run(argv, cwd, limits)` synchronously owns one child stage. `argv[0]` is
 its executable; subsequent elements arrive literally, including empty strings,
 spaces, quotes, dollar signs and semicolons. The child receives an explicit cwd,
-inherited environment and stdin/stdout/stderr. No pipes, capture buffers, shell
-command construction or output parsing exist in the adapter.
+inherited environment and stdin/stdout/stderr. No shell command construction or
+output parsing exists in the adapter.
 
-`process::run_with_goose_home` is the narrow compiler-only variant. It builds a
-bounded child environment from inherited entries, removes inherited `GOOSE_HOME`
-entries, and adds the requested value. It never calls `setenv` or changes the
-parent environment. The test executable uses ordinary `run` and therefore keeps
-the caller's original environment. If inherited environment data exceeds its
-entry or byte bound, the stage is rejected before spawn. All duplicate inherited
-`GOOSE_HOME` entries are replaced by the single cache value.
+`process::run_with_environment(argv, cwd, goose_home, environment, limits)` adds
+bounded child-only `NAME=VALUE` overrides. Inherited entries with the same name are
+replaced; all other inherited entries remain. Duplicate override names and a
+`GOOSE_HOME` override are rejected. The adapter never calls `setenv` or changes the
+parent environment. `process::run_with_goose_home` is the compiler-only shim over
+this path with no additional overrides.
+
+`process::run_to_file(argv, cwd, output, limits)` redirects only the child's stdout
+to an owned regular-file path, opened without following a final symlink. Standard
+error and input remain inherited. The file is opened by the parent, so a relative
+output path resolves against the parent CLI cwd, not the child cwd.
 
 The current baseline is Linux x86_64 with Goose v2026.4. The adapter uses
 `posix_spawn`, `posix_spawn_file_actions_addchdir_np`, process groups and
@@ -20,7 +24,7 @@ monotonic time. `src/platform/process.goose` is the sole canonical foreign
 declaration; `native/process.c` is linked explicitly by executable `.build`
 sidecars, including `main.build`. The public assertion facade imports neither module. Compiler cache
 overrides use a bounded copied environment and preserve normal PATH lookup; test
-execution uses the inherited environment without the compiler override.
+execution uses the inherited environment plus its own bounded overrides.
 
 ## Arguments and limits
 
@@ -38,9 +42,12 @@ argv/cwd data survives the call.
 | Explicit cwd bytes | 4096 |
 | Inherited PATH bytes when searching a bare executable | 65536 |
 | Constructed PATH candidate bytes | 4096 |
-| Child environment entries when overriding `GOOSE_HOME` | 4096 |
-| Inherited environment bytes when overriding `GOOSE_HOME` | 262144 |
+| Child environment entries inherited when overriding values | 4096 |
+| Inherited environment bytes when overriding values | 262144 |
+| Child-only environment override entries | 64 |
+| Child-only environment override bytes | 65536 |
 | `GOOSE_HOME` override bytes | 4095 |
+| Stdout capture path bytes | 4096 |
 | Default deadline | 120000 ms |
 | Allowed deadline | 1–86400000 ms |
 | Default termination grace | 1000 ms |
@@ -72,7 +79,8 @@ the OS's normal executable semantics.
   cancellation signal, even if the child handles it and exits 0.
 - `Deadline`: the stage budget expired, including during PATH lookup.
 - `SystemError`: supervision/setup/restoration failed.
-- `InvalidInput`: argument or limit validation failed before launch.
+- `InvalidInput`: argument, environment, output-path or limit validation failed
+  before launch, including failure to open the requested stdout capture file.
 
 `exit_code` is -1 unless a normal exit was observed. `pid` is zero when no child
 was created. `reaped` records successful direct-child `waitpid`; `cleanup_error`
@@ -92,7 +100,8 @@ supervision; SIGCHLD remains blocked so an existing handler cannot steal the wai
 Preexisting SIGCHLD ignore/automatic-reaping configurations are rejected. Previous
 signal handlers and mask are restored on every return path. Other descriptors
 are closed in the child using macOS close-on-exec spawn behavior; standard streams
-remain inherited when open.
+remain inherited when open, except stdout when `run_to_file` supplies a capture
+path.
 
 Deadline expiry sends TERM to the whole group. Cancellation forwards its actual
 INT/TERM signal. After the configured grace period, KILL targets the entire group,

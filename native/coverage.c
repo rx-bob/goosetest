@@ -258,6 +258,49 @@ int32_t gt_coverage_append_log(gt_coverage_slice log, gt_coverage_slice path) {
     return error ? -error : 0;
 }
 
+int64_t gt_coverage_read_chunk(gt_coverage_slice path, int64_t offset, gs_rref out, int64_t budget) {
+    if (offset < 0 || budget <= 0 || budget > 1048576) return -EINVAL;
+    char name[GT_WRAPPER_PATH];
+    int error = copy_path(path, name, sizeof name, 1);
+    if (error) return -error;
+    int fd = open(name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    struct stat info;
+    if (fstat(fd, &info) < 0) {
+        error = errno;
+        close(fd);
+        return -error;
+    }
+    if (!S_ISREG(info.st_mode)) {
+        close(fd);
+        return -EINVAL;
+    }
+    if (lseek(fd, (off_t)offset, SEEK_SET) < 0) {
+        error = errno;
+        close(fd);
+        return -error;
+    }
+    uint8_t buffer[4096];
+    int64_t total = 0;
+    int interrupts = 0;
+    while (total < budget) {
+        int64_t remaining = budget - total;
+        size_t request = remaining >= (int64_t)sizeof buffer ? sizeof buffer : (size_t)remaining;
+        ssize_t count = read(fd, buffer, request);
+        if (count < 0) {
+            if (errno == EINTR && ++interrupts <= GT_INTERRUPTS) continue;
+            error = errno;
+            close(fd);
+            return -error;
+        }
+        if (count == 0) break;
+        gs_bld_append(out, buffer, count);
+        total += count;
+    }
+    if (close(fd) < 0) return -errno;
+    return total;
+}
+
 int32_t gt_coverage_exec(gt_coverage_slice args) {
     if (args.len <= 0 || (uint64_t)args.len > GT_WRAPPER_BYTES) return -E2BIG;
     if (!args.data) return -EINVAL;

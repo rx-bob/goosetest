@@ -30,6 +30,20 @@ int main(int argc, char **argv) {
         fprintf(stderr, "child stderr inherited\n");
         return 0;
     }
+    if (!strcmp(argv[1], "stdout")) {
+        if (argc != 3) return 93;
+        fputs(argv[2], stdout);
+        return 0;
+    }
+    if (!strcmp(argv[1], "write-env")) {
+        if (argc != 4) return 93;
+        const char *value = getenv(argv[3]);
+        FILE *output = fopen(argv[2], "w");
+        if (!output) return 96;
+        if (value) fputs(value, output);
+        fclose(output);
+        return 0;
+    }
     if (!strcmp(argv[1], "exit")) return argc == 3 ? atoi(argv[2]) : 92;
     if (!strcmp(argv[1], "signal")) { raise(SIGUSR1); return 93; }
     if (argc != 3) return 94;

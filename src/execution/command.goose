@@ -106,7 +106,10 @@ fn build_and_execute(options: arguments::Options&, target: Target, compiler_home
     binary_path: const u8[:], completion_path: const u8[:], fd: i32) -> Result {
     let output_path = str("./goosetest_generated/", binary_path);
     var argv: const u8[:][>..] = [];
-    build::append_arguments(argv, options.compiler, target.entry, output_path, options.profile, options.offline);
+    build::append_arguments(argv, options.compiler, target.entry, output_path, options.profile,
+        build::Config {
+            offline: options.offline,
+        });
     let built = process::run_with_goose_home(argv, options.project, compiler_home,
         process::Limits {
             deadline_ms: options.compile_timeout_seconds * 1000,

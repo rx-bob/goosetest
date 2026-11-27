@@ -20,6 +20,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   sample = root / 'sample.c'
   sample.write_text("int value;\n")
   capture = root / 'capture.jsonl'
+  child_env = root / 'child-env.jsonl'
   log = root / 'compile.log'
   shim = root / 'exit.c'
   fake = root / 'fake-cc'
@@ -27,6 +28,12 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
     #!/usr/bin/env ruby
     require 'json'
     File.open(ENV.fetch('GT_FAKE_CAPTURE'), 'a') { |file| file.puts(JSON.generate(ARGV)) }
+    names = %w[GOOSETEST_COVERAGE_CC GOOSETEST_COVERAGE_REAL_CC
+               GOOSETEST_COVERAGE_PROVIDER GOOSETEST_COVERAGE_LOG
+               GOOSETEST_COVERAGE_SHIM LLVM_PROFILE_FILE]
+    File.open(ENV.fetch('GT_FAKE_ENV'), 'a') do |file|
+      file.puts(JSON.generate(names.to_h { |name| [name, ENV[name]] }))
+    end
     if ARGV.include?('--version')
       puts 'fake clang version 1.0'
       exit 0
@@ -40,14 +47,25 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
     'GOOSETEST_COVERAGE_PROVIDER' => 'llvm',
     'GOOSETEST_COVERAGE_LOG' => log.to_s,
     'GOOSETEST_COVERAGE_SHIM' => shim.to_s,
-    'GT_FAKE_CAPTURE' => capture.to_s
+    'GT_FAKE_CAPTURE' => capture.to_s,
+    'GT_FAKE_ENV' => child_env.to_s
   )
 
+  parent_coverage_cc = ENV['GOOSETEST_COVERAGE_CC']
   capture.write_text('')
   probe = FixtureSupport.run_capture([cli, '--version'], chdir: root, env: base_env, timeout: 30)
   FixtureSupport.assert(probe.status.zero?, 'probe failed', probe.stderr)
   FixtureSupport.assert_includes(probe.stdout, 'fake clang version 1.0')
   FixtureSupport.assert_equal([['--version']], recorded(capture), 'probe was instrumented')
+  observed = JSON.parse(File.readlines(child_env).first)
+  FixtureSupport.assert_equal('1', observed['GOOSETEST_COVERAGE_CC'], 'compiler child missing coverage mode')
+  FixtureSupport.assert_equal('llvm', observed['GOOSETEST_COVERAGE_PROVIDER'], 'compiler child provider')
+  FixtureSupport.assert_equal(fake.to_s, observed['GOOSETEST_COVERAGE_REAL_CC'], 'compiler child real compiler')
+  FixtureSupport.assert_equal(log.to_s, observed['GOOSETEST_COVERAGE_LOG'], 'compiler child log')
+  FixtureSupport.assert_equal(shim.to_s, observed['GOOSETEST_COVERAGE_SHIM'], 'compiler child shim')
+  FixtureSupport.assert(observed['LLVM_PROFILE_FILE'].nil?, 'compiler child received profile path')
+  FixtureSupport.assert_equal(parent_coverage_cc, ENV['GOOSETEST_COVERAGE_CC'],
+                              'parent environment was mutated')
 
   capture.write_text('')
   compile = FixtureSupport.run_capture(

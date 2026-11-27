@@ -3,8 +3,15 @@ namespace build;
 
 import src.arguments;
 
+struct Config {
+    offline: bool = false,
+    cc: const u8[:] = "",
+}
+
 fn append_arguments(argv: const u8[:][>..]&, compiler: u8[:], entry: u8[:], destination: u8[:],
-    profile: arguments::Profile, offline: bool) {
+    profile: arguments::Profile, config: Config = Config {
+        ..
+    }) {
     assert(argv.len == 0);
     argv.push(compiler);
     argv.push("build");
@@ -15,8 +22,12 @@ fn append_arguments(argv: const u8[:][>..]&, compiler: u8[:], entry: u8[:], dest
     } else {
         argv.push("-O2");
     }
-    if offline {
+    if config.offline {
         argv.push("--offline");
+    }
+    if config.cc.len > 0 {
+        argv.push("--cc");
+        argv.push(config.cc);
     }
     argv.push("-o");
     argv.push(destination);

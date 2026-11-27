@@ -17,7 +17,7 @@ nonzero oracle status fails the command.
 | --- | --- |
 | `self_host` | Exact source/list/result inventory; injected assertion in a disposable repository copy exits 1. |
 | `cli` | Missing mirrors, malformed/unsupported metadata, empty discovery, unreadable and oversized sources exit 2 before compilation or execution. |
-| `coverage/clang` | Wrapper mode forwards probes, instruments compile/link stages, logs sources, links the flush shim, refuses recursion, and builds under goose with and without coverage. |
+| `coverage/clang` | Wrapper mode forwards probes, instruments compile/link stages, logs sources, links the flush shim, keeps coverage variables child-only, refuses recursion, and builds under goose with and without coverage. |
 | `execution` | Assertions exit 1 and later tests run; compile errors, fatal aborts, early exits, missing output and stage deadlines exit 2; SIGINT exits 130. No stale executable runs. |
 | `artifacts` | Unowned files and symlinks survive; failed writes cannot execute stale output; concurrent ownership is exclusive and reusable after cancellation. |
 | `limits` | 129 production/test pairs exceed 128 files in each root; one module has 65 cases, and all 321 case IDs match discovery, generated wrappers and passing rows exactly. Oversized input fails before compiler invocation. |
