@@ -2,3 +2,9 @@
 namespace coverage_io;
 
 extern fn write(project: const u8[:], path: const u8[:], bytes: const u8[:]) -> i32 = "gt_coverage_write";
+
+extern fn self_path(out: u8[>..]&) -> i32 = "gt_self_path";
+
+extern fn append_log(log: const u8[:], path: const u8[:]) -> i32 = "gt_coverage_append_log";
+
+extern fn execute(packed: const u8[:]) -> i32 = "gt_coverage_exec";

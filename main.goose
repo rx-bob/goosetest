@@ -4,8 +4,12 @@ import os;
 
 import src.arguments;
 import src.cli;
+import src.coverage.wrapper;
 
 fn main() {
+    if coverage_wrapper::enabled() {
+        exit(coverage_wrapper::run());
+    }
     var project: u8[>..] = [];
     var options = arguments::new_options(project);
     for index in 1..arg_count() {

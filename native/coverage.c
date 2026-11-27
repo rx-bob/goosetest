@@ -1,17 +1,24 @@
-// Coverage report writer: validated project-relative or absolute path, temp file, fsync, rename.
+// Coverage report writer, compile log, executable path, and compiler exec boundary.
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE
+#include "goose.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 typedef struct { const uint8_t *data; int64_t len; } gt_coverage_slice;
 enum { GT_COVERAGE_LIMIT = 8388608, GT_INTERRUPTS = 16, GT_TEMP_ATTEMPTS = 32 };
+enum { GT_WRAPPER_ARGS = 256, GT_WRAPPER_BYTES = 65536, GT_WRAPPER_LOG_LIMIT = 8388608,
+       GT_WRAPPER_PATH = 4096 };
 
 static int copy_path(gt_coverage_slice source, char *out, size_t capacity, int allow_absolute) {
     if (source.len <= 0) return EINVAL;
@@ -179,4 +186,98 @@ int32_t gt_coverage_write(gt_coverage_slice project, gt_coverage_slice path, gt_
     if (!error) error = validate_path(relative, absolute);
     if (!error) error = write_report(project, relative, absolute, data);
     return error ? -error : 0;
+}
+
+static int executable_path(char *path, size_t capacity) {
+#if defined(__APPLE__)
+    uint32_t size = (uint32_t)capacity;
+    if (_NSGetExecutablePath(path, &size) != 0) return ENAMETOOLONG;
+#else
+    ssize_t count = readlink("/proc/self/exe", path, capacity - 1);
+    if (count < 0) return errno;
+    if ((size_t)count >= capacity - 1) return ENAMETOOLONG;
+    path[count] = 0;
+#endif
+    char resolved[GT_WRAPPER_PATH];
+    if (!realpath(path, resolved)) return errno;
+    size_t length = strlen(resolved);
+    if (length >= capacity) return ENAMETOOLONG;
+    memcpy(path, resolved, length + 1);
+    return 0;
+}
+
+static int is_self_executable(const char *candidate) {
+    struct stat candidate_info;
+    if (stat(candidate, &candidate_info) < 0) return 0;
+    char own[GT_WRAPPER_PATH];
+    if (executable_path(own, sizeof own)) return 0;
+    struct stat own_info;
+    if (stat(own, &own_info) < 0) return 0;
+    return candidate_info.st_dev == own_info.st_dev && candidate_info.st_ino == own_info.st_ino;
+}
+
+int32_t gt_self_path(gs_rref out) {
+    char path[GT_WRAPPER_PATH];
+    int error = executable_path(path, sizeof path);
+    if (error) return -error;
+    gs_bld_append(out, path, (int64_t)strlen(path));
+    return 0;
+}
+
+int32_t gt_coverage_append_log(gt_coverage_slice log, gt_coverage_slice path) {
+    char log_path[GT_WRAPPER_PATH];
+    char source_path[GT_WRAPPER_PATH];
+    int error = copy_path(log, log_path, sizeof log_path, 1);
+    if (error) return -error;
+    int log_absolute = log_path[0] == '/';
+    error = validate_path(log_path, log_absolute);
+    if (error) return -error;
+    error = copy_path(path, source_path, sizeof source_path, 1);
+    if (error) return -error;
+    char resolved[GT_WRAPPER_PATH];
+    if (!realpath(source_path, resolved)) return -errno;
+    size_t length = strlen(resolved);
+    if (length + 1 >= GT_WRAPPER_PATH) return -ENAMETOOLONG;
+    char line[GT_WRAPPER_PATH + 1];
+    memcpy(line, resolved, length);
+    line[length] = '\n';
+    int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return -errno;
+    struct stat info;
+    if (fstat(fd, &info) < 0) {
+        error = errno;
+    } else if (!S_ISREG(info.st_mode)) {
+        error = EINVAL;
+    } else if (info.st_size < 0 || (uint64_t)info.st_size > GT_WRAPPER_LOG_LIMIT - (length + 1)) {
+        error = EFBIG;
+    } else {
+        error = write_all(fd, (gt_coverage_slice){ (const uint8_t *)line, (int64_t)(length + 1) });
+        if (!error && fsync(fd) < 0) error = errno;
+    }
+    if (close(fd) < 0 && !error) error = errno;
+    return error ? -error : 0;
+}
+
+int32_t gt_coverage_exec(gt_coverage_slice args) {
+    if (args.len <= 0 || (uint64_t)args.len > GT_WRAPPER_BYTES) return -E2BIG;
+    if (!args.data) return -EINVAL;
+    char bytes[GT_WRAPPER_BYTES];
+    memcpy(bytes, args.data, (size_t)args.len);
+    if (bytes[args.len - 1] != 0) return -EINVAL;
+    char *argv[GT_WRAPPER_ARGS + 1];
+    size_t offset = 0;
+    int count = 0;
+    while (offset < (size_t)args.len) {
+        if (count >= GT_WRAPPER_ARGS) return -E2BIG;
+        size_t end = offset;
+        while (end < (size_t)args.len && bytes[end] != 0) end++;
+        if (end == (size_t)args.len) return -EINVAL;
+        argv[count++] = bytes + offset;
+        offset = end + 1;
+    }
+    if (count == 0 || argv[0][0] == 0) return -EINVAL;
+    argv[count] = NULL;
+    if (is_self_executable(argv[0])) return -ELOOP;
+    execv(argv[0], argv);
+    return -errno;
 }
