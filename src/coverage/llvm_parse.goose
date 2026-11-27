@@ -426,7 +426,7 @@ fn parse_functions(stream: Stream&, buffers: ParseBuffers&) -> bool {
 }
 
 fn find_functions(stream: Stream&) -> bool {
-    let marker = "\"functions\":";
+    let marker = "\"functions\":[";
     var matched: i64 = 0;
     while matched < marker.len {
         let raw = stream_next(stream);
@@ -442,6 +442,7 @@ fn find_functions(stream: Stream&) -> bool {
             matched = 0;
         }
     }
+    stream_unread(stream, '[');
     return true;
 }
 

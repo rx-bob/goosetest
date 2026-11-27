@@ -1,0 +1,135 @@
+// Default-on coverage collection: per-target artifacts, one merge, one report write.
+namespace coverage;
+
+import os;
+import std;
+
+import src.coverage.collector;
+import src.coverage.json;
+import src.coverage.merge;
+import src.coverage.model;
+import src.platform.coverage_io;
+
+fn materialize_results(collector: Collector&, results: ProviderResult[>..]&,
+    hits: FunctionHit[>..]&, files: const u8[:][>..]&) {
+    for target in collector.targets {
+        var index = target.hit_start;
+        let end = target.hit_start + target.hit_count;
+        while index < end {
+            let hit = collector.hits[index];
+            hits.push(FunctionHit {
+                    qualified_name: span_text(collector, hit.name),
+                    file: span_text(collector, hit.file),
+                    line: hit.line,
+                    hits: hit.hits
+                });
+            index += 1;
+        }
+    }
+    for target in collector.targets {
+        var index = target.file_start;
+        let end = target.file_start + target.file_count;
+        while index < end {
+            files.push(span_text(collector, collector.files[index]));
+            index += 1;
+        }
+    }
+    for target in collector.targets {
+        results.push(ProviderResult {
+                target: span_text(collector, target.target),
+                profile: span_text(collector, target.profile),
+                compiler: span_text(collector, target.compiler),
+                backend: target.backend,
+                accuracy: target.accuracy,
+                status: target.status,
+                error: span_text(collector, target.error),
+                files: files[target.file_start..target.file_start + target.file_count],
+                functions: hits[target.hit_start..target.hit_start + target.hit_count]
+            });
+    }
+}
+
+// The one-line summary is pure so its exact shape stays unit-testable.
+fn summary_line(covered: i64, functions: i64, path: const u8[:]) -> u8[>..] {
+    return str("Coverage: ", covered, "/", functions, " functions (",
+        percent_text(covered, functions), "%) -> ", path, "\n");
+}
+
+fn apply_metadata(collector: Collector&, report: Report&) {
+    report.tool = "goosetest";
+    report.generated_at = time_ns() / 1000000000;
+    report.project = collector.config.project;
+    report.profile = collector.config.profile;
+    report.suite = collector.config.suite;
+    report.filtered = collector.config.filtered;
+    report.filter = collector.config.filter;
+    report.fail_fast = collector.config.fail_fast;
+}
+
+fn finish(collector: Collector&, test_status: i32) -> Completion {
+    var completion = Completion {
+        status: test_status,
+        path: collector.config.output,
+    };
+    if !collector.config.enabled {
+        return completion;
+    }
+    var results: ProviderResult[>..] = [];
+    var hits: FunctionHit[>..] = [];
+    var files: const u8[:][>..] = [];
+    materialize_results(collector, results, hits, files);
+    var merge_files: FileCoverage[>..] = [];
+    var merge_functions: FunctionCoverage[>..] = [];
+    var target_files: FileCoverage[>..] = [];
+    var target_functions: FunctionCoverage[>..] = [];
+    var targets: TargetCoverage[>..] = [];
+    var warnings: Warning[>..] = [];
+    var merge_hits: FunctionHit[>..] = [];
+    var kept: FunctionHit[>..] = [];
+    var union_hits: FunctionHit[>..] = [];
+    var groups: FileGroup[>..] = [];
+    var bounds: TargetBounds[>..] = [];
+    var paths: const u8[:][>..] = [];
+    var buffers = Buffers {
+        files: merge_files,
+        functions: merge_functions,
+        target_files: target_files,
+        target_functions: target_functions,
+        targets: targets,
+        warnings: warnings,
+        hits: merge_hits,
+        kept: kept,
+        union_hits: union_hits,
+        groups: groups,
+        bounds: bounds,
+        paths: paths,
+    };
+    var report = merge(results[..], buffers);
+    apply_metadata(collector, report);
+    report.incomplete = report.incomplete || collector.failure;
+    for warning in report.warnings {
+        warn_mapping(warning);
+    }
+    var bytes: u8[>..] = [];
+    let rendered = render(report, bytes);
+    var written = false;
+    if rendered == Error.None {
+        written = coverage_io::write(collector.config.project, collector.config.output, bytes[..]) == 0;
+    }
+    let failed = collector.failure || buffers.error != Error.None || rendered != Error.None
+        || !written;
+    if buffers.error != Error.None || rendered != Error.None {
+        warn_failure("report", "cannot render the coverage report");
+    } else if !written {
+        warn_failure("report", "cannot write the coverage report");
+    }
+    completion.status = if failed && collector.config.strict {
+        2
+    } else {
+        test_status
+    };
+    completion.covered = report.summary.covered;
+    completion.functions = report.summary.functions;
+    completion.written = written;
+    return completion;
+}

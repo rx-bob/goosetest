@@ -42,6 +42,7 @@ struct CompiledBuffers {
     spans: CompiledSpan[>..]&,
     files: const u8[:][>..]&,
     warnings: Warning[>..]&,
+    targets: u8[>..]&,
     error: CompiledScanError = CompiledScanError.None,
 }
 
@@ -58,9 +59,11 @@ fn compiled_warn(buffers: CompiledBuffers&, target: const u8[:], code: const u8[
         buffers.error = CompiledScanError.WarningLimit;
         return;
     }
+    let offset = buffers.targets.len;
+    buffers.targets.append(target);
     buffers.warnings.push(Warning {
             code: code,
-            target: target,
+            target: buffers.targets[offset..],
             message: message
         });
 }

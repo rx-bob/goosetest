@@ -5,6 +5,8 @@ import os;
 import std;
 
 import src.arguments;
+import src.coverage.collect;
+import src.coverage.collector;
 import src.discovery.manifest;
 import src.discovery.mirror;
 import src.discovery.selection;
@@ -25,8 +27,16 @@ struct Result {
     continue_allowed: bool,
 }
 
+struct Execution {
+    target: Target,
+    compiler_home: const u8[:],
+    binary_path: const u8[:],
+    completion_path: const u8[:],
+    fd: i32,
+}
+
 fn run_locked(options: arguments::Options&, manifest: discovery::Manifest&, audit: discovery::MirrorAudit&,
-    target: Target, fd: i32) -> Result {
+    target: Target, fd: i32, collector: coverage::Collector&) -> Result {
     var modules: generation::Module[>..] = [];
     var paths: u8[>..] = [];
     var sources: u8[>..] = [];
@@ -44,10 +54,11 @@ fn run_locked(options: arguments::Options&, manifest: discovery::Manifest&, audi
             continue_allowed: true,
         };
     }
-    return materialize(options, output, fd, target);
+    return materialize(options, output, fd, target, collector);
 }
 
-fn materialize(options: arguments::Options&, output: generation::Output&, fd: i32, target: Target) -> Result {
+fn materialize(options: arguments::Options&, output: generation::Output&, fd: i32, target: Target,
+    collector: coverage::Collector&) -> Result {
     let published = artifacts::publish(fd, output, target.name);
     if published != 0 {
         write_stderr(str("ERROR: artifact publication for target ", target_label(target), ": ",
@@ -99,38 +110,107 @@ fn materialize(options: arguments::Options&, output: generation::Output&, fd: i3
             continue_allowed: true,
         };
     }
-    return build_and_execute(options, target, compiler_home, binary_path, completion_path, fd);
+    var plan = coverage::TargetPlan {
+        ..
+    };
+    if collector.config.enabled {
+        plan = coverage::prepare(collector, options, target.name, target.entry, binary_path[..]);
+    }
+    return build_and_execute(options, Execution {
+            target: target,
+            compiler_home: compiler_home[..],
+            binary_path: binary_path[..],
+            completion_path: completion_path[..],
+            fd: fd
+        }, collector, plan);
 }
 
-fn build_and_execute(options: arguments::Options&, target: Target, compiler_home: const u8[:],
-    binary_path: const u8[:], completion_path: const u8[:], fd: i32) -> Result {
-    let output_path = str("./goosetest_generated/", binary_path);
+fn build_and_execute(options: arguments::Options&, execution: Execution,
+    collector: coverage::Collector&, plan: coverage::TargetPlan) -> Result {
+    let target = execution.target;
+    let output_path = str("./goosetest_generated/", execution.binary_path);
+    var cc_path: u8[>..] = [];
+    var build_storage: u8[>..] = [];
+    var build_entries: const u8[:][>..] = [];
+    var build_coverage = false;
+    if collector.config.enabled {
+        if !plan.ready {
+            coverage::add_plan_failure(collector, plan, target_label(target),
+                coverage::TargetStatus.Failed, plan.error);
+            coverage::warn_failure(target_label(target), plan.error);
+        } else if coverage::build_environment(plan, build_entries, build_storage) {
+            build_coverage = true;
+            cc_path.append(plan.wrapper[..]);
+        } else {
+            coverage::add_plan_failure(collector, plan, target_label(target),
+                coverage::TargetStatus.Failed, "coverage build environment is unavailable");
+            coverage::warn_failure(target_label(target), "coverage build environment is unavailable");
+            plan.ready = false;
+        }
+    }
     var argv: const u8[:][>..] = [];
     build::append_arguments(argv, options.compiler, target.entry, output_path, options.profile,
         build::Config {
             offline: options.offline,
+            cc: cc_path[..],
         });
-    let built = process::run_with_goose_home(argv, options.project, compiler_home,
-        process::Limits {
-            deadline_ms: options.compile_timeout_seconds * 1000,
-            ..
-        });
+    let build_limits = process::Limits {
+        deadline_ms: options.compile_timeout_seconds * 1000,
+        ..
+    };
+    let built = if build_coverage {
+        process::run_with_environment(argv, options.project, execution.compiler_home, build_entries[..],
+            build_limits)
+    } else {
+        process::run_with_goose_home(argv, options.project, execution.compiler_home, build_limits)
+    };
     let status = stage_status(built, false);
     if status != 0 {
+        if collector.config.enabled && plan.ready {
+            coverage::add_plan_failure(collector, plan, target_label(target),
+                coverage::TargetStatus.Failed, "compilation failed");
+            coverage::warn_failure(target_label(target), "compilation failed");
+        }
         diagnose("compilation", target, built);
         return Result {
             status: status,
             continue_allowed: process_clean(built),
         };
     }
-    let execute_path = str("./goosetest_generated/", binary_path);
+    return execute_target(options, execution, collector, plan);
+}
+
+fn execute_target(options: arguments::Options&, execution: Execution,
+    collector: coverage::Collector&, plan: coverage::TargetPlan) -> Result {
+    let target = execution.target;
+    let execute_path = str("./goosetest_generated/", execution.binary_path);
     let execute: const u8[:][2] = [execute_path, "--goosetest-completion"];
-    let ran = process::run(execute, options.project,
-        process::Limits {
-            deadline_ms: options.run_timeout_seconds * 1000,
-            ..
-        });
+    var test_storage: u8[>..] = [];
+    var test_entries: const u8[:][>..] = [];
+    var test_coverage = false;
+    if collector.config.enabled && plan.ready {
+        if coverage::test_environment(plan, test_entries, test_storage) {
+            test_coverage = true;
+        } else {
+            coverage::add_plan_failure(collector, plan, target_label(target),
+                coverage::TargetStatus.Failed, "coverage test environment is unavailable");
+            coverage::warn_failure(target_label(target), "coverage test environment is unavailable");
+            plan.ready = false;
+        }
+    }
+    let run_limits = process::Limits {
+        deadline_ms: options.run_timeout_seconds * 1000,
+        ..
+    };
+    let ran = if test_coverage {
+        process::run_with_environment(execute, options.project, "", test_entries[..], run_limits)
+    } else {
+        process::run(execute, options.project, run_limits)
+    };
     let result = stage_status(ran, true);
+    if collector.config.enabled && test_coverage {
+        coverage::collect(collector, plan, execution.compiler_home, result, run_limits);
+    }
     if result != 0 && result != 1 {
         diagnose("execution", target, ran);
         return Result {
@@ -138,7 +218,7 @@ fn build_and_execute(options: arguments::Options&, target: Target, compiler_home
             continue_allowed: process_clean(ran),
         };
     }
-    return record_completion(fd, completion_path, target, result);
+    return record_completion(execution.fd, execution.completion_path, target, result);
 }
 
 fn record_completion(fd: i32, completion_path: const u8[:], target: Target, result: i32) -> Result {

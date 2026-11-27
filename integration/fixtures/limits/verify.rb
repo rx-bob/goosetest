@@ -8,6 +8,7 @@ cli = Pathname.new(ARGV.fetch(0)).expand_path
 repo = Pathname.new(__dir__).parent.parent.parent
 
 def call_cli(cli, args, work, env, status = 0)
+  args = [*args, '--no-coverage'] if args.first == 'test'
   result = run_capture([cli, *args], chdir: work, env: env, timeout: 180)
   assert(result.status == status, 'unexpected status',
          [args, result.status, result.stdout, result.stderr])

@@ -30,6 +30,38 @@ enum ProviderError {
     ProfileLimit,
 }
 
+fn error_text(value: ProviderError) -> const u8[:] {
+    match value {
+        None => {
+            return "";
+        },
+        InvalidInput => {
+            return "invalid provider input";
+        },
+        MissingTool => {
+            return "llvm-profdata or llvm-cov is unavailable";
+        },
+        NoProfiles => {
+            return "no profile data was written";
+        },
+        Merge => {
+            return "llvm-profdata merge failed";
+        },
+        Export => {
+            return "llvm-cov export failed";
+        },
+        Parse => {
+            return "llvm coverage export could not be parsed";
+        },
+        Mapping => {
+            return "coverage symbol mapping failed";
+        },
+        ProfileLimit => {
+            return "coverage profile count exceeds the limit";
+        },
+    }
+}
+
 fn append_entry(storage: u8[>..]&, starts: i64[>..]&, lengths: i64[>..]&, name: const u8[:],
     value: const u8[:]) -> bool {
     if name.len == 0 || name.len + value.len + 2 > 65536 - storage.len {
@@ -282,7 +314,7 @@ fn xcrun_tool(name: const u8[:], scratch: const u8[:], limits: process::Limits,
     }
     let capture = str(directory, "/xcrun-", name);
     let argv: const u8[:][3] = [xcrun, "-f", name];
-    let result = process::run_to_file(argv, directory, capture, limits);
+    let result = process::run_to_file(argv, ".", capture, limits);
     if result.outcome != process::Outcome.Exited || result.exit_code != 0 {
         return false;
     }
@@ -354,22 +386,15 @@ fn toolchain_compiler(text: const u8[:], output: u8[>..]&) -> bool {
     return false;
 }
 
-fn detect_compiler(goose_path: const u8[:], project: const u8[:], scratch: const u8[:],
-    limits: process::Limits, output: u8[>..]&) -> bool {
+fn detect_compiler(goose_path: const u8[:], project: const u8[:], child_capture: const u8[:],
+    tool_capture: const u8[:], limits: process::Limits, output: u8[>..]&) -> bool {
     if goose_path.len > 0 && project.len > 0 {
-        var directory: u8[>..] = [];
-        if scratch.len == 0 {
-            directory.append(".");
-        } else {
-            directory.append(scratch);
-        }
-        let capture = str(directory, "/toolchain.txt");
         let argv: const u8[:][2] = [goose_path, "toolchain"];
-        let result = process::run_to_file(argv, project, capture, limits);
+        let result = process::run_to_file(argv, project, child_capture, limits);
         var text: u8[>..] = [];
         if result.outcome == process::Outcome.Exited && result.exit_code == 0
-            && read_file(capture, text) {
-            delete_file(capture);
+            && read_file(tool_capture, text) {
+            delete_file(tool_capture);
             if toolchain_compiler(text, output) {
                 return true;
             }

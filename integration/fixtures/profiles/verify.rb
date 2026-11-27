@@ -10,6 +10,7 @@ real_goose = which('goose') or raise FixtureSupport::Failure, 'goose not found'
 CALLER_HOME = '/caller Goose cache ;$(literal)'
 
 def run_fixture(cli, args, cwd, env, status = 0)
+  args = [*args, '--no-coverage'] if args.first == 'test'
   result = run_capture([cli, *args], chdir: cwd, env: env, timeout: 240)
   assert(result.status == status, 'unexpected status',
          [args, result.status, result.stdout, result.stderr])

@@ -5,6 +5,13 @@
 
 # Local CLI build outputs.
 /build/
+
+# Coverage reports are written per project, so ignore the report directory at any depth.
+**/coverage/
+!src/coverage/
+!test/coverage/
+!integration/fixtures/coverage/
+!test_support/fixtures/coverage/
 !examples/basic/goosetest_generated/*.goose
 
 # macOS Finder metadata.

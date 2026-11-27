@@ -111,13 +111,25 @@ fn mapping_global(name: const u8[:]) -> ResolvedSymbol {
     };
 }
 
+fn mapping_after_file(name: const u8[:]) -> const u8[:] {
+    var at = 0;
+    while at < name.len && name[at] != ':' {
+        at += 1;
+    }
+    if at < name.len && at + 1 < name.len {
+        return name[at + 1..];
+    }
+    return name;
+}
+
 fn mapping_normalize(name: const u8[:]) -> ResolvedSymbol {
-    if name.len == 0 || mapping_ignored_prefix(name) {
+    let symbol = mapping_after_file(name);
+    if symbol.len == 0 || mapping_ignored_prefix(symbol) {
         return ResolvedSymbol {
             ..
         };
     }
-    let namespaced = mapping_namespaced(name);
+    let namespaced = mapping_namespaced(symbol);
     if namespaced.valid {
         if mapping_starts(namespaced.namespace_name, "goosetest_generated") {
             return ResolvedSymbol {
@@ -126,5 +138,5 @@ fn mapping_normalize(name: const u8[:]) -> ResolvedSymbol {
         }
         return namespaced;
     }
-    return mapping_global(name);
+    return mapping_global(symbol);
 }

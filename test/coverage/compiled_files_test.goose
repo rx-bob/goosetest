@@ -42,11 +42,13 @@ fn test_extract_gs_files(outer: goosetest::Test&) {
     var spans: coverage::CompiledSpan[>..] = [];
     var files: const u8[:][>..] = [];
     var warnings: coverage::Warning[>..] = [];
+    var targets: u8[>..] = [];
     var buffers = coverage::CompiledBuffers {
         paths: paths,
         spans: spans,
         files: files,
         warnings: warnings,
+        targets: targets,
     };
     assert(coverage::scan_compiled(text, input, buffers) == coverage::CompiledScanError.None);
     assert(buffers.warnings.len == 0);
@@ -70,11 +72,13 @@ fn test_malformed_entry(outer: goosetest::Test&) {
     var spans: coverage::CompiledSpan[>..] = [];
     var files: const u8[:][>..] = [];
     var warnings: coverage::Warning[>..] = [];
+    var targets: u8[>..] = [];
     var buffers = coverage::CompiledBuffers {
         paths: paths,
         spans: spans,
         files: files,
         warnings: warnings,
+        targets: targets,
     };
     assert(coverage::scan_compiled(text, input, buffers) == coverage::CompiledScanError.Malformed);
     assert(buffers.warnings.len == 1);
@@ -105,11 +109,13 @@ fn test_filter_test_roots(outer: goosetest::Test&) {
     var spans: coverage::CompiledSpan[>..] = [];
     var files: const u8[:][>..] = [];
     var warnings: coverage::Warning[>..] = [];
+    var targets: u8[>..] = [];
     var buffers = coverage::CompiledBuffers {
         paths: paths,
         spans: spans,
         files: files,
         warnings: warnings,
+        targets: targets,
     };
     assert(coverage::scan_compiled(text, input, buffers) == coverage::CompiledScanError.None);
     assert(buffers.warnings.len == 0);
@@ -129,11 +135,13 @@ fn test_filter_test_roots(outer: goosetest::Test&) {
     var legacy_spans: coverage::CompiledSpan[>..] = [];
     var legacy_files: const u8[:][>..] = [];
     var legacy_warnings: coverage::Warning[>..] = [];
+    var legacy_targets: u8[>..] = [];
     var legacy_buffers = coverage::CompiledBuffers {
         paths: legacy_paths,
         spans: legacy_spans,
         files: legacy_files,
         warnings: legacy_warnings,
+        targets: legacy_targets,
     };
     assert(coverage::scan_compiled(legacy_text, legacy, legacy_buffers) ==
         coverage::CompiledScanError.None);
@@ -157,11 +165,13 @@ fn test_reject_escape(outer: goosetest::Test&) {
     var spans: coverage::CompiledSpan[>..] = [];
     var files: const u8[:][>..] = [];
     var warnings: coverage::Warning[>..] = [];
+    var targets: u8[>..] = [];
     var buffers = coverage::CompiledBuffers {
         paths: paths,
         spans: spans,
         files: files,
         warnings: warnings,
+        targets: targets,
     };
     assert(coverage::scan_compiled(text, input, buffers) == coverage::CompiledScanError.None);
     assert(buffers.warnings.len == 0);
@@ -181,6 +191,7 @@ fn test_oversize_budget(outer: goosetest::Test&) {
     var spans: coverage::CompiledSpan[>..] = [];
     var files: const u8[:][>..] = [];
     var warnings: coverage::Warning[>..] = [];
+    var targets: u8[>..] = [];
     var buffers = coverage::CompiledBuffers {
         limits: coverage::CompiledLimits {
             max_source_bytes: 4,
@@ -189,6 +200,7 @@ fn test_oversize_budget(outer: goosetest::Test&) {
         spans: spans,
         files: files,
         warnings: warnings,
+        targets: targets,
     };
     assert(coverage::scan_compiled(text, input, buffers) == coverage::CompiledScanError.SourceLimit);
     assert(buffers.files.len == 0);

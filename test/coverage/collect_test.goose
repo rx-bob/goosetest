@@ -1,0 +1,172 @@
+// Collect maps generated C entries, provider status, and artifacts to stable per-target records.
+namespace coverage_collect_test;
+
+import os;
+import std;
+
+import goosetest;
+import src.coverage.collect;
+import src.coverage.collector;
+import src.coverage.compiled_files;
+import src.coverage.llvm_parse;
+import src.coverage.mapping;
+import src.coverage.model;
+import src.coverage.source_index;
+import test_support.filesystem;
+import test_support.selfhost;
+
+fn with_collector<F>(project: const u8[:]) {
+    var arena: u8[>..] = [];
+    var hits: coverage::HitRecord[>..] = [];
+    var files: coverage::Span[>..] = [];
+    var targets: coverage::TargetRecord[>..] = [];
+    var collector = coverage::new_collector(coverage::CollectorConfig {
+            enabled: true,
+            project: project,
+            profile: "debug",
+        }, arena, hits, files, targets);
+    F(collector);
+}
+
+fn prepared_plan(collector: coverage::Collector&, target: const u8[:]) -> coverage::TargetPlan {
+    var plan = coverage::TargetPlan {
+        target: target,
+        ready: true,
+    };
+    coverage::fill_paths(collector, plan, "tests");
+    plan.compiler.append("/usr/bin/clang");
+    return plan;
+}
+
+fn test_generated_name(outer: goosetest::Test&) {
+    var name: u8[>..] = [];
+    assert(coverage::generated_name("src/sample.goose", name));
+    assert(name == "sample.c");
+}
+
+fn test_generated_name_rejects_empty_stem(outer: goosetest::Test&) {
+    var name: u8[>..] = [];
+    assert(!coverage::generated_name(".goose", name));
+    assert(name.len == 0);
+}
+
+fn test_has_suffix(outer: goosetest::Test&) {
+    assert(coverage::has_suffix("sample.c", ".c"));
+    assert(!coverage::has_suffix("sample.goose", ".c"));
+}
+
+fn test_process_completed(outer: goosetest::Test&) {
+    assert(coverage::process_completed(0));
+    assert(coverage::process_completed(1));
+    assert(!coverage::process_completed(2));
+    assert(!coverage::process_completed(130));
+}
+
+fn check_fail(process_status: i32, ready: bool, expected: coverage::TargetStatus) {
+    with_collector("p") {
+        collector =>
+        var plan = coverage::TargetPlan {
+            target: "default",
+            ready: ready,
+        };
+        if ready {
+            plan.compiler.append("/usr/bin/clang");
+        }
+        assert(!coverage::fail_target(collector, plan, "", process_status, "profile merge failed"));
+        assert(collector.failure);
+        assert(collector.targets.len == 1);
+        assert(coverage::span_text(collector, collector.targets[0].target) == "default");
+        assert(coverage::span_text(collector, collector.targets[0].error) == "profile merge failed");
+        assert(collector.targets[0].status == expected);
+        if ready {
+            assert(coverage::span_text(collector, collector.targets[0].compiler) == "/usr/bin/clang");
+            assert(collector.targets[0].backend == coverage::Backend.Llvm);
+        } else {
+            assert(coverage::span_text(collector, collector.targets[0].compiler) == "");
+            assert(collector.targets[0].backend == coverage::Backend.Unknown);
+        }
+    }
+}
+
+fn test_fail_target_status(outer: goosetest::Test&) {
+    check_fail(0, true, coverage::TargetStatus.Failed);
+    check_fail(1, true, coverage::TargetStatus.Failed);
+    check_fail(2, true, coverage::TargetStatus.Incomplete);
+    check_fail(130, true, coverage::TargetStatus.Incomplete);
+    check_fail(0, false, coverage::TargetStatus.Failed);
+}
+
+fn check_map(project: u8[:], process_status: i32, expected: coverage::TargetStatus) {
+    with_collector(project[..]) {
+        collector =>
+        var plan = prepared_plan(collector, "default");
+        var parse_spans: coverage::SymbolSpan[>..] = [];
+        var parse_names: u8[>..] = [];
+        var parse_symbols: coverage::SymbolCount[>..] = [];
+        var parse_warnings: coverage::Warning[>..] = [];
+        var parse = coverage::ParseBuffers {
+            spans: parse_spans,
+            names: parse_names,
+            symbols: parse_symbols,
+            warnings: parse_warnings,
+        };
+        var source_functions: coverage::SourceFunction[>..] = [];
+        var source_names: u8[>..] = [];
+        var source_warnings: coverage::Warning[>..] = [];
+        var index = coverage::SourceIndexBuffers {
+            functions: source_functions,
+            names: source_names,
+            warnings: source_warnings,
+        };
+        var mapped_functions: coverage::FunctionCoverage[>..] = [];
+        var mapped_files: const u8[:][>..] = [];
+        var mapping_warnings: coverage::Warning[>..] = [];
+        var mapping = coverage::MappingBuffers {
+            functions: mapped_functions,
+            files: mapped_files,
+            warnings: mapping_warnings,
+        };
+        var compiled_paths: u8[>..] = [];
+        var compiled_spans: coverage::CompiledSpan[>..] = [];
+        var compiled_files: const u8[:][>..] = [];
+        var compiled_warnings: coverage::Warning[>..] = [];
+        var compiled_targets: u8[>..] = [];
+        var compiled = coverage::CompiledBuffers {
+            paths: compiled_paths,
+            spans: compiled_spans,
+            files: compiled_files,
+            warnings: compiled_warnings,
+            targets: compiled_targets,
+        };
+        var input = coverage::MapInput {
+            parse: parse,
+            index: index,
+            mapping: mapping,
+            compiled: compiled,
+        };
+        assert(coverage::map_target(collector, plan, process_status, input));
+        assert(collector.targets.len == 1);
+        assert(coverage::span_text(collector, collector.targets[0].target) == "default");
+        assert(coverage::span_text(collector, collector.targets[0].compiler) == "/usr/bin/clang");
+        assert(coverage::span_text(collector, collector.targets[0].error) == "");
+        assert(collector.targets[0].status == expected);
+        assert(collector.targets[0].backend == coverage::Backend.Llvm);
+        assert(collector.targets[0].hit_count == 0);
+    }
+}
+
+fn test_map_target_status(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    filesystem_support::directory(project, "goosetest_generated");
+    filesystem_support::directory(project, "goosetest_generated/coverage");
+    filesystem_support::directory(project, "goosetest_generated/coverage/default");
+    filesystem_support::directory(project, "goosetest_generated/coverage/default/debug");
+    filesystem_support::write(project,
+        "goosetest_generated/coverage/default/debug/export.json",
+        "{\"data\":[{\"functions\":[{\"name\":\"sample_called_g1\",\"count\":2}]}]}");
+    check_map(project, 0, coverage::TargetStatus.Complete);
+    check_map(project, 1, coverage::TargetStatus.Complete);
+    check_map(project, 2, coverage::TargetStatus.Incomplete);
+    check_map(project, 130, coverage::TargetStatus.Incomplete);
+}

@@ -60,6 +60,20 @@ struct Options {
     error: const u8[:] = "",
 }
 
+fn profile_name(profile: Profile) -> const u8[:] {
+    if profile == Profile.Optimized {
+        return "optimized";
+    }
+    return "debug";
+}
+
+fn selection_options(options: Options&) -> selection::Options {
+    return selection::Options {
+        filter: options.filter,
+        suite: options.suite
+    };
+}
+
 fn new_options(project: u8[>..]&) -> Options {
     assert(project.len == 0);
     return Options {

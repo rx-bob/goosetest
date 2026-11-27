@@ -102,7 +102,7 @@ fn run_extended(argv: const u8[:][:], cwd: u8[:], goose_home: u8[:],
     var extras: u8[>..] = [];
     let environment_length = packed_environment.len;
     for shift in[0, 8, 16, 24, 32, 40, 48, 56] {
-        extras.push((environment_length >> shift)as u8);
+        extras.push(((environment_length >> shift) & 255)as u8);
     }
     extras.append(packed_environment);
     extras.append(output);

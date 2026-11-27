@@ -29,6 +29,16 @@ fn selection_excluded() -> Result {
     };
 }
 
+fn initialize_results(results: Result[>..]&, match_counts: i64[:]) {
+    for count in match_counts {
+        if count == 0 {
+            results.push(selection_excluded());
+        } else {
+            results.push(not_run());
+        }
+    }
+}
+
 fn from_execution(status: i32, executable_cases: i64, continue_allowed: bool) -> Result {
     if status >= 128 {
         return Result {

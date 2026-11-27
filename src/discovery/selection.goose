@@ -16,6 +16,16 @@ struct Options {
     suite: Suite = Suite.All,
 }
 
+fn suite_name(suite: Suite) -> const u8[:] {
+    if suite == Suite.Unit {
+        return "unit";
+    }
+    if suite == Suite.Integration {
+        return "integration";
+    }
+    return "all";
+}
+
 fn matches(manifest: discovery::Manifest&, entry: discovery::Case, options: Options = Options {
     }) -> bool {
     let kind = manifest.suites[entry.suite_index].kind;

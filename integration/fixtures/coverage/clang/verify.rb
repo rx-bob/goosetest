@@ -6,6 +6,7 @@ require_relative '../../support'
 cli = Pathname.new(ARGV.fetch(0)).expand_path
 goose = FixtureSupport.which('goose')
 real_cc = FixtureSupport.which('clang')
+repo = FixtureSupport.repo
 FixtureSupport.assert(!goose.nil?, 'goose is required')
 FixtureSupport.assert(!real_cc.nil?, 'clang is required')
 
@@ -136,6 +137,94 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
                         [plain_build.stdout, plain_build.stderr])
   plain_run = FixtureSupport.run_capture([plain], chdir: root, timeout: 30)
   FixtureSupport.assert(plain_run.status.zero?, 'plain executable failed', plain_run.stderr)
+
+  (root / 'goosetest').symlink_to(repo)
+  project = root / 'coverage-project'
+  (project / 'src').mkdir(parents: true)
+  (project / 'test').mkdir
+  (project / 'goosetest_root.goose').write_text(
+    "import goosetest from \"../goosetest\";\n" \
+    "import goosetest_generated.runner;\n" \
+    "fn main() { exit(goosetest_generated::run_all()); }\n"
+  )
+  (project / 'src/sample.goose').write_text(
+    "namespace sample;\nfn called() -> i64 { return 7; }\n" \
+    "fn uncalled() -> i64 { return 9; }\n"
+  )
+  (project / 'test/sample_test.goose').write_text(
+    "namespace sample_test;\nimport goosetest;\nimport src.sample;\n" \
+    "fn test_called(t: goosetest::Test&) { t.assert_eq(7, sample::called()); }\n"
+  )
+  coverage_env = FixtureSupport.environment('GOOSE_HOME' => (root / 'coverage-cache').to_s)
+  default_run = FixtureSupport.run_capture([cli, 'test', '--project', project],
+                                           chdir: root, env: coverage_env, timeout: 300)
+  FixtureSupport.assert(default_run.status.zero?, 'default coverage run failed',
+                        [default_run.stdout, default_run.stderr])
+  summary = /Coverage: (\d+)\/(\d+) functions \((\d+\.\d\d)%\) -> coverage\/goose\.json/
+            .match(default_run.stdout)
+  FixtureSupport.assert(!summary.nil?, 'coverage summary format', default_run.stdout)
+  report_path = project / 'coverage/goose.json'
+  FixtureSupport.assert(report_path.file?, 'default coverage report missing')
+  report = FixtureSupport.json_load(report_path)
+  FixtureSupport.assert_equal(1, report['schema_version'], 'coverage schema')
+  FixtureSupport.assert_equal('goosetest', report['tool'], 'coverage tool')
+  FixtureSupport.assert(report['summary']['functions'] >= 2, 'coverage denominator')
+  FixtureSupport.assert(report['summary']['covered'] >= 1, 'coverage hits')
+  FixtureSupport.assert_equal(report['summary']['covered'], summary[1].to_i,
+                              'summary covered count')
+  FixtureSupport.assert_equal(report['summary']['functions'], summary[2].to_i,
+                              'summary function count')
+  paths = report['files'].map { |file| file['path'] }
+  FixtureSupport.assert_includes(paths, 'src/sample.goose', 'compiled file missing')
+  target = report['targets'].find { |entry| entry['name'] == 'default' }
+  FixtureSupport.assert(!target.nil?, 'default target missing')
+  FixtureSupport.assert_equal('llvm', target['backend'], 'target backend')
+  FixtureSupport.assert_equal('complete', target['status'], 'target status')
+  sample = report['files'].find { |file| file['path'] == 'src/sample.goose' }
+  called = sample['functions'].find { |entry| entry['qualified_name'] == 'sample::called' }
+  uncalled = sample['functions'].find { |entry| entry['qualified_name'] == 'sample::uncalled' }
+  FixtureSupport.assert(!called.nil? && called['hits'].positive?, 'called function not covered')
+  FixtureSupport.assert(!uncalled.nil? && uncalled['hits'].zero?, 'uncalled function covered')
+
+  digest = FixtureSupport.digest(report_path)
+  no_coverage = FixtureSupport.run_capture([cli, 'test', '--project', project, '--no-coverage'],
+                                           chdir: root, env: coverage_env, timeout: 300)
+  FixtureSupport.assert(no_coverage.status.zero?, '--no-coverage run failed',
+                        [no_coverage.stdout, no_coverage.stderr])
+  FixtureSupport.assert(!no_coverage.stdout.include?('Coverage:'.b), 'disabled run printed summary')
+  FixtureSupport.assert_equal(digest, FixtureSupport.digest(report_path),
+                              'disabled run modified the report')
+
+  custom = project / 'custom/nested/report.json'
+  override = FixtureSupport.run_capture(
+    [cli, 'test', '--project', project, '--coverage-output', 'custom/nested/report.json'],
+    chdir: root, env: coverage_env, timeout: 300
+  )
+  FixtureSupport.assert(override.status.zero?, 'coverage output override failed',
+                        [override.stdout, override.stderr])
+  FixtureSupport.assert(custom.file?, 'coverage output override missing')
+  FixtureSupport.assert_includes(override.stdout, 'custom/nested/report.json',
+                                 'summary omitted override path')
+
+  blocked = project / 'blocked'
+  blocked.write_text('not a directory')
+  non_strict = FixtureSupport.run_capture(
+    [cli, 'test', '--project', project, '--coverage-output', 'blocked/out.json'],
+    chdir: root, env: coverage_env, timeout: 300
+  )
+  FixtureSupport.assert(non_strict.status.zero?, 'non-strict coverage failure changed status',
+                        [non_strict.stdout, non_strict.stderr])
+  FixtureSupport.assert_includes(non_strict.stderr, 'WARNING: coverage',
+                                 'coverage failure warning missing')
+  FixtureSupport.assert_includes(non_strict.stdout, 'Coverage: ',
+                                 'failed report write omitted the summary')
+  FixtureSupport.assert_includes(non_strict.stdout, '-> blocked/out.json',
+                                 'failed report write omitted the requested path')
+  strict = FixtureSupport.run_capture(
+    [cli, 'test', '--project', project, '--coverage-output', 'blocked/out.json',
+     '--coverage-strict'], chdir: root, env: coverage_env, timeout: 300
+  )
+  FixtureSupport.assert_equal(2, strict.status, 'strict coverage failure status')
 end
 
-puts 'compiler wrapper and flush shim verification passed'
+puts 'compiler wrapper, flush shim, and default coverage verification passed'

@@ -8,6 +8,8 @@ import src.arguments;
 import src.cli_output;
 import src.config.load;
 import src.config.model;
+import src.coverage.collector;
+import src.coverage.runner;
 import src.discovery.errors;
 import src.discovery.files;
 import src.discovery.manifest;
@@ -26,6 +28,12 @@ struct TargetExecution {
     selected: i64[:],
     match_counts: i64[:],
     executable_counts: i64[:],
+    fd: i32,
+}
+
+struct RenderInput {
+    target_index: i64,
+    target: command::Target,
     fd: i32,
 }
 
@@ -115,12 +123,13 @@ fn run_selected(
         return execute_targets(options, configuration, inventory, selected, match_counts, executable_counts);
     }
     var status: i32 = 0;
-    for target_index, offset in selected {
-        if options.command == arguments::Command.Test && match_counts[offset] == 0 {
-            continue;
-        }
+    for target_index in selected {
         let target = selected_target(configuration, target_index);
-        let result = render_target(options, inventory, configuration, target_index, target, -1);
+        let result = render_report_target(options, inventory, RenderInput {
+                target_index: target_index,
+                target: target,
+                fd: -1
+            });
         if result.status == 2 {
             return 2;
         }
@@ -145,21 +154,42 @@ fn execute_targets(
         return 2;
     }
     var results: targets::Result[>..] = [];
-    initialize_results(results, match_counts);
+    targets::initialize_results(results, match_counts);
     let execution = TargetExecution {
         selected: selected,
         match_counts: match_counts,
         executable_counts: executable_counts,
         fd: fd,
     };
-    run_selected_targets(options, configuration, inventory, execution, results);
+    var coverage_arena: u8[>..] = [];
+    var coverage_hits: coverage::HitRecord[>..] = [];
+    var coverage_files: coverage::Span[>..] = [];
+    var coverage_targets: coverage::TargetRecord[>..] = [];
+    var collector = coverage::new_collector(coverage::CollectorConfig {
+            enabled: !options.no_coverage,
+            project: options.project,
+            output: options.coverage_output,
+            profile: arguments::profile_name(options.profile),
+            suite: selection::suite_name(options.suite),
+            filter: options.filter,
+            filtered: options.filter.len > 0 || options.suite != selection::Suite.All,
+            fail_fast: options.fail_fast,
+            strict: options.coverage_strict,
+        }, coverage_arena, coverage_hits, coverage_files, coverage_targets);
+    run_selected_targets(options, configuration, inventory, execution, results, collector);
     var status = targets::aggregate(results);
     let closed = filesystem::close_project(fd);
     if closed != 0 {
         write_stderr(str("ERROR: execution lock release: ", closed, "\n"));
         status = 2;
     }
+    let completion = coverage::finish(collector, status);
+    status = completion.status;
     print_target_summary(options, configuration, selected, results, status);
+    if collector.config.enabled {
+        write_stdout(coverage::summary_line(completion.covered, completion.functions,
+            completion.path));
+    }
     return status;
 }
 
@@ -210,18 +240,9 @@ fn validate_selected_entries(configuration: config::Configuration&, selected: i6
     return true;
 }
 
-fn initialize_results(results: targets::Result[>..]&, match_counts: i64[:]) {
-    for count in match_counts {
-        if count == 0 {
-            results.push(targets::selection_excluded());
-        } else {
-            results.push(targets::not_run());
-        }
-    }
-}
-
 fn run_selected_targets(options: arguments::Options&, configuration: config::Configuration&,
-    inventory: discovery::Inventory&, execution: TargetExecution, results: targets::Result[:]) {
+    inventory: discovery::Inventory&, execution: TargetExecution, results: targets::Result[:],
+    collector: coverage::Collector&) {
     for target_index, offset in execution.selected {
         if execution.match_counts[offset] == 0 {
             let target = selected_target(configuration, target_index);
@@ -229,8 +250,12 @@ fn run_selected_targets(options: arguments::Options&, configuration: config::Con
             continue;
         }
         let target = selected_target(configuration, target_index);
-        write_stdout(cli_output::target_header(target_label(target), profile_name(options.profile)));
-        let result = render_target(options, inventory, configuration, target_index, target, execution.fd);
+        write_stdout(cli_output::target_header(target_label(target), arguments::profile_name(options.profile)));
+        let result = render_target(options, inventory, RenderInput {
+                target_index: target_index,
+                target: target,
+                fd: execution.fd
+            }, collector);
         let outcome = targets::from_execution(result.status, execution.executable_counts[offset],
             result.continue_allowed);
         results[offset] = outcome;
@@ -242,10 +267,10 @@ fn run_selected_targets(options: arguments::Options&, configuration: config::Con
 
 fn print_target_summary(options: arguments::Options&, configuration: config::Configuration&,
     selected: i64[:], results: targets::Result[:], status: i32) {
-    write_stdout(str("Target summary (profile ", profile_name(options.profile), "):\n"));
+    write_stdout(str("Target summary (profile ", arguments::profile_name(options.profile), "):\n"));
     for target_index, offset in selected {
         let target = selected_target(configuration, target_index);
-        write_stdout(cli_output::target_summary(target_label(target), profile_name(options.profile),
+        write_stdout(cli_output::target_summary(target_label(target), arguments::profile_name(options.profile),
             results[offset]));
     }
     write_stdout(cli_output::aggregate_status(status));
@@ -349,8 +374,8 @@ fn preflight_target(
     if options.command == arguments::Command.CheckMirror {
         return 0;
     }
-    let count = selection::count(manifest, selection_options(options));
-    executable = executable_count(manifest, selection_options(options));
+    let count = selection::count(manifest, arguments::selection_options(options));
+    executable = executable_count(manifest, arguments::selection_options(options));
     if options.command == arguments::Command.Test && count > 0 &&
     !generation_preflight(manifest, audit, options) {
         return -1;
@@ -375,7 +400,7 @@ fn generation_preflight(manifest: discovery::Manifest&, audit: discovery::Mirror
     var sources: u8[>..] = [];
     var errors: u8[>..] = [];
     var output = generation::new_output(modules, paths, sources, errors);
-    generation::generate(output, manifest, audit, selection_options(options), options.fail_fast);
+    generation::generate(output, manifest, audit, arguments::selection_options(options), options.fail_fast);
     if generation::status(output) != 0 {
         write_stderr(str("ERROR: generation: ", output.error,
             "\nRun incomplete; no tests executed.\n"));
@@ -385,8 +410,8 @@ fn generation_preflight(manifest: discovery::Manifest&, audit: discovery::Mirror
 }
 
 fn render_target(
-    options: arguments::Options&, inventory: discovery::Inventory&, configuration: config::Configuration&,
-    target_index: i64, target: command::Target, fd: i32
+    options: arguments::Options&, inventory: discovery::Inventory&, input: RenderInput,
+    collector: coverage::Collector&
 ) -> command::Result {
     var records: discovery::MirrorRecord[>..] = [];
     var audit = discovery::new_mirror_audit(records);
@@ -395,13 +420,25 @@ fn render_target(
     var text: u8[>..] = [];
     var error_path: u8[>..] = [];
     var manifest = discovery::new_manifest(suites, cases, text, error_path);
-    discovery::set_target_name(manifest, target.name);
-    discovery::inspect_project(audit, manifest, inventory, target_index);
-    if options.command == arguments::Command.Test {
-        return command::run_locked(options, manifest, audit, target, fd);
-    }
+    discovery::set_target_name(manifest, input.target.name);
+    discovery::inspect_project(audit, manifest, inventory, input.target_index);
+    return command::run_locked(options, manifest, audit, input.target, input.fd, collector);
+}
+
+fn render_report_target(
+    options: arguments::Options&, inventory: discovery::Inventory&, input: RenderInput
+) -> command::Result {
+    var records: discovery::MirrorRecord[>..] = [];
+    var audit = discovery::new_mirror_audit(records);
+    var suites: discovery::Suite[>..] = [];
+    var cases: discovery::Case[>..] = [];
+    var text: u8[>..] = [];
+    var error_path: u8[>..] = [];
+    var manifest = discovery::new_manifest(suites, cases, text, error_path);
+    discovery::set_target_name(manifest, input.target.name);
+    discovery::inspect_project(audit, manifest, inventory, input.target_index);
     if options.command == arguments::Command.List {
-        list_cases(manifest, selection_options(options), options.filter_seen || options.suite_seen);
+        list_cases(manifest, arguments::selection_options(options), options.filter_seen || options.suite_seen);
     } else {
         for record in audit.records {
             write_stdout(str(discovery::mirror_record_text(inventory, record), "\n"));
@@ -419,20 +456,6 @@ fn target_label(target: command::Target) -> const u8[:] {
         return "default";
     }
     return target.name;
-}
-
-fn profile_name(profile: arguments::Profile) -> const u8[:] {
-    if profile == arguments::Profile.Optimized {
-        return "optimized";
-    }
-    return "debug";
-}
-
-fn selection_options(options: arguments::Options&) -> selection::Options {
-    return selection::Options {
-        filter: options.filter,
-        suite: options.suite
-    };
 }
 
 fn report_mirror_errors(inventory: discovery::Inventory&, audit: discovery::MirrorAudit&) {
