@@ -108,6 +108,13 @@ struct Completion {
     path: const u8[:] = "",
     written: bool = false,
 }
+// How the target process ended, independent of its exit status classification.
+enum RunEnd {
+    Completed,
+    Failed,
+    Deadline,
+    Cancelled,
+}
 
 fn new_collector(config: CollectorConfig, arena: u8[>..]&, hits: HitRecord[>..]&,
     files: Span[>..]&, targets: TargetRecord[>..]&) -> Collector {

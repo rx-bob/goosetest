@@ -29,8 +29,29 @@ fn has_suffix(value: const u8[:], suffix: const u8[:]) -> bool {
     return value.len >= suffix.len && value[value.len - suffix.len..] == suffix;
 }
 
-fn process_completed(process_status: i32) -> bool {
-    return process_status == 0 || process_status == 1;
+// A partial run keeps its profiles; the target records why the data is not complete.
+fn run_end_error(end: RunEnd) -> const u8[:] {
+    match end {
+        Completed => {
+            return "";
+        },
+        Deadline => {
+            return "target exceeded its deadline before the run completed";
+        },
+        Cancelled => {
+            return "target was cancelled before the run completed";
+        },
+        Failed => {
+            return "target ended before the run completed";
+        },
+    }
+}
+
+fn target_status(end: RunEnd) -> TargetStatus {
+    if end == RunEnd.Completed {
+        return TargetStatus.Complete;
+    }
+    return TargetStatus.Incomplete;
 }
 
 fn generated_name(entry: const u8[:], out: u8[>..]&) -> bool {
@@ -118,20 +139,25 @@ fn find_generated_c(project: const u8[:], compiler_home: const u8[:], entry: con
     return false;
 }
 
-fn fail_target(collector: Collector&, plan: TargetPlan, target: const u8[:], process_status: i32,
+fn fail_target(collector: Collector&, plan: TargetPlan, target: const u8[:], end: RunEnd,
     message: const u8[:]) -> bool {
     let key = target_key(target);
-    let status = if process_completed(process_status) {
+    let detail = if end == RunEnd.Completed {
+        message
+    } else {
+        run_end_error(end)
+    };
+    let status = if end == RunEnd.Completed {
         TargetStatus.Failed
     } else {
         TargetStatus.Incomplete
     };
-    add_plan_failure(collector, plan, key, status, message);
-    warn_failure(key, message);
+    add_plan_failure(collector, plan, key, status, detail);
+    warn_failure(key, detail);
     return false;
 }
 
-fn provider_profiles(collector: Collector&, plan: TargetPlan, process_status: i32,
+fn provider_profiles(collector: Collector&, plan: TargetPlan, end: RunEnd,
     limits: process::Limits) -> bool {
     let tools = Tools {
         profdata: plan.profdata_tool[..],
@@ -142,18 +168,16 @@ fn provider_profiles(collector: Collector&, plan: TargetPlan, process_status: i3
     let export_path = str(plan.tool_root, "/export.json");
     let merged = merge_profiles(tools, profiles, profdata, limits);
     if merged != ProviderError.None {
-        return fail_target(collector, plan, plan.target, process_status,
-            provider_error_text(merged));
+        return fail_target(collector, plan, plan.target, end, provider_error_text(merged));
     }
     let exported = export_coverage(tools, plan.tool_binary[..], profdata, export_path, limits);
     if exported != ProviderError.None {
-        return fail_target(collector, plan, plan.target, process_status,
-            provider_error_text(exported));
+        return fail_target(collector, plan, plan.target, end, provider_error_text(exported));
     }
     return true;
 }
 
-fn map_target(collector: Collector&, plan: TargetPlan, process_status: i32,
+fn map_target(collector: Collector&, plan: TargetPlan, end: RunEnd,
     input: MapInput&) -> bool {
     for warning in input.compiled.warnings {
         warn_mapping(warning);
@@ -163,20 +187,20 @@ fn map_target(collector: Collector&, plan: TargetPlan, process_status: i32,
     }
     let parsed = parse_export(str(plan.tool_root, "/export.json"), input.parse);
     if parsed.error != ParseError.None {
-        return fail_target(collector, plan, plan.target, process_status,
+        return fail_target(collector, plan, plan.target, end,
             provider_error_text(ProviderError.Parse));
     }
     for warning in parsed.warnings {
         warn_mapping(warning);
     }
     let mapped = map(parsed.symbols, input.index, input.mapping);
-    return emit_target(collector, plan, process_status, mapped, input.compiled.files[..]);
+    return emit_target(collector, plan, end, mapped, input.compiled.files[..]);
 }
 
-fn emit_target(collector: Collector&, plan: TargetPlan, process_status: i32,
+fn emit_target(collector: Collector&, plan: TargetPlan, end: RunEnd,
     mapped: MappingResult, files: const u8[:][:]) -> bool {
     if mapped.error != MappingError.None {
-        return fail_target(collector, plan, plan.target, process_status, "symbol mapping failed");
+        return fail_target(collector, plan, plan.target, end, "symbol mapping failed");
     }
     for warning in mapped.warnings {
         warn_mapping(warning);
@@ -191,11 +215,6 @@ fn emit_target(collector: Collector&, plan: TargetPlan, process_status: i32,
                 hits: hit.hits
             });
     }
-    let status = if process_completed(process_status) {
-        TargetStatus.Complete
-    } else {
-        TargetStatus.Incomplete
-    };
     let selected = select(plan.backend, collector.config.profile);
     add_result(collector, ProviderResult {
             target: target_key(plan.target),
@@ -203,21 +222,22 @@ fn emit_target(collector: Collector&, plan: TargetPlan, process_status: i32,
             compiler: plan.compiler[..],
             backend: plan.backend,
             accuracy: selected.accuracy,
-            status: status,
+            status: target_status(end),
+            error: run_end_error(end),
             files: files,
             functions: functions[..]
         });
     return true;
 }
 
-fn collectable(collector: Collector&, plan: TargetPlan, process_status: i32) -> bool {
+fn collectable(collector: Collector&, plan: TargetPlan, end: RunEnd) -> bool {
     if !plan.ready {
         return false;
     }
     if select(plan.backend).capabilities.profiles {
         return true;
     }
-    return fail_target(collector, plan, plan.target, process_status,
+    return fail_target(collector, plan, plan.target, end,
         "coverage is unsupported for this compiler");
 }
 
@@ -247,13 +267,8 @@ fn gcov_input(project: const u8[:], plan: TargetPlan, compiler_home: const u8[:]
     return true;
 }
 
-fn fail_gcov(collector: Collector&, plan: TargetPlan, process_status: i32,
-    message: const u8[:]) -> bool {
-    return fail_target(collector, plan, plan.target, process_status, message);
-}
-
 fn collect_gcov(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
-    process_status: i32, limits: process::Limits) -> bool {
+    end: RunEnd, limits: process::Limits) -> bool {
     var compiled_paths, source_names: u8[>..] = [], [];
     var compiled_spans: CompiledSpan[>..] = [];
     var source_functions: SourceFunction[>..] = [];
@@ -292,33 +307,33 @@ fn collect_gcov(collector: Collector&, plan: TargetPlan, compiler_home: const u8
     };
     let profiles_problem = gcov_profiles(plan, profile_storage, profiles);
     if profiles_problem.len > 0 {
-        return fail_gcov(collector, plan, process_status, profiles_problem);
+        return fail_target(collector, plan, plan.target, end, profiles_problem);
     }
     var input = GcovExportInput {
         ..
     };
     var generated: u8[>..] = [];
     if !find_generated_c(collector.config.project, compiler_home, plan.entry, generated) {
-        return fail_gcov(collector, plan, process_status, "generated C file is missing");
+        return fail_target(collector, plan, plan.target, end, "generated C file is missing");
     }
     let problem = source_scan(collector.config.project, plan.entry, plan.target, generated[..],
         compiled, index);
     if problem.len > 0 {
-        return fail_gcov(collector, plan, process_status, problem);
+        return fail_target(collector, plan, plan.target, end, problem);
     }
     if !gcov_input(collector.config.project, plan, compiler_home, generated[..], input) {
-        return fail_gcov(collector, plan, process_status,
+        return fail_target(collector, plan, plan.target, end,
             "gcov object files are missing for the collected profiles");
     }
     let exported = gcov_export(input, profiles[..], limits, parse, export_warnings, export_storage);
-    if !report_export(collector, plan, process_status, exported, export_warnings[..]) {
+    if !report_export(collector, plan, end, exported, export_warnings[..]) {
         return false;
     }
     let mapped = map(parse.symbols[..], index, mapping);
-    return emit_target(collector, plan, process_status, mapped, compiled.files[..]);
+    return emit_target(collector, plan, end, mapped, compiled.files[..]);
 }
 
-fn report_export(collector: Collector&, plan: TargetPlan, process_status: i32,
+fn report_export(collector: Collector&, plan: TargetPlan, end: RunEnd,
     exported: GcovExportResult, warnings: Warning[:]) -> bool {
     for warning in warnings {
         warn_mapping(warning);
@@ -328,13 +343,14 @@ fn report_export(collector: Collector&, plan: TargetPlan, process_status: i32,
     }
     var text = gcov_export_text(exported.error);
     if exported.message.len > 0 {
-        return fail_target(collector, plan, plan.target, process_status, exported.message[..]);
+        return fail_target(collector, plan, plan.target, end, exported.message[..]);
     }
-    return fail_target(collector, plan, plan.target, process_status, text);
+    return fail_target(collector, plan, plan.target, end, text);
 }
 
 fn source_problem(project: const u8[:], entry: const u8[:], target: const u8[:],
-    compiler_home: const u8[:], compiled: CompiledBuffers&, index: SourceIndexBuffers&) -> const u8[:] {
+    compiler_home: const u8[:], compiled: CompiledBuffers&,
+    index: SourceIndexBuffers&) -> const u8[:] {
     var generated: u8[>..] = [];
     if !find_generated_c(project, compiler_home, entry, generated) {
         return "generated C file is missing";
@@ -367,7 +383,7 @@ fn source_scan(project: const u8[:], entry: const u8[:], target: const u8[:],
 }
 
 fn collect_llvm(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
-    process_status: i32) -> bool {
+    end: RunEnd) -> bool {
     var compiled_paths, source_names, names: u8[>..] = [], [], [];
     var compiled_spans: CompiledSpan[>..] = [];
     var source_functions: SourceFunction[>..] = [];
@@ -404,7 +420,7 @@ fn collect_llvm(collector: Collector&, plan: TargetPlan, compiler_home: const u8
     let problem = source_problem(collector.config.project, plan.entry, plan.target,
         compiler_home, compiled, index);
     if problem.len > 0 {
-        return fail_target(collector, plan, plan.target, process_status, problem);
+        return fail_target(collector, plan, plan.target, end, problem);
     }
     var input = MapInput {
         parse: parse,
@@ -412,19 +428,19 @@ fn collect_llvm(collector: Collector&, plan: TargetPlan, compiler_home: const u8
         mapping: mapping,
         compiled: compiled
     };
-    return map_target(collector, plan, process_status, input);
+    return map_target(collector, plan, end, input);
 }
 
-fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
-    process_status: i32, limits: process::Limits) -> bool {
-    if !collectable(collector, plan, process_status) {
+fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:], end: RunEnd,
+    limits: process::Limits) -> bool {
+    if !collectable(collector, plan, end) {
         return false;
     }
     if plan.backend == Backend.Gcov {
-        return collect_gcov(collector, plan, compiler_home, process_status, limits);
+        return collect_gcov(collector, plan, compiler_home, end, limits);
     }
-    if !provider_profiles(collector, plan, process_status, limits) {
+    if !provider_profiles(collector, plan, end, limits) {
         return false;
     }
-    return collect_llvm(collector, plan, compiler_home, process_status);
+    return collect_llvm(collector, plan, compiler_home, end);
 }

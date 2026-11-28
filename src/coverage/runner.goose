@@ -98,7 +98,7 @@ fn apply_metadata(collector: Collector&, report: Report&) {
     report.fail_fast = collector.config.fail_fast;
 }
 
-fn finish_report(collector: Collector&, test_status: i32) -> Completion {
+fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false) -> Completion {
     var completion = Completion {
         status: test_status,
         path: collector.config.output,
@@ -138,7 +138,18 @@ fn finish_report(collector: Collector&, test_status: i32) -> Completion {
     };
     var report = merge(results[..], buffers);
     apply_metadata(collector, report);
-    report.incomplete = report.incomplete || collector.failure;
+    // Coverage was enabled but the run produced no provider record at all. Writing an
+    // explicit incomplete, zero-function report keeps this run's outcome in the file, so a
+    // previous successful report can never survive as if it were current.
+    let no_data = results.len == 0;
+    if no_data {
+        push_warning(buffers, "no_provider_data", "", "coverage produced no provider data");
+        report.warnings = buffers.warnings;
+    }
+    // A target skipped by fail-fast (or by a prior fatal target) produced no coverage data.
+    // It stays out of targets[] per the per-target rule; the report is marked incomplete
+    // instead of pretending the selected set completed.
+    report.incomplete = report.incomplete || collector.failure || skipped || no_data;
     for warning in report.warnings {
         warn_mapping(warning);
     }
@@ -148,13 +159,15 @@ fn finish_report(collector: Collector&, test_status: i32) -> Completion {
     if rendered == Error.None {
         written = coverage_io::write(collector.config.project, collector.config.output, bytes[..]) == 0;
     }
-    let failed = collector.failure || buffers.error != Error.None || rendered != Error.None
-        || !written;
+    let failed = collector.failure || no_data || buffers.error != Error.None
+        || rendered != Error.None || !written;
     if buffers.error != Error.None || rendered != Error.None {
         warn_failure("report", "cannot render the coverage report");
     } else if !written {
         warn_failure("report", "cannot write the coverage report");
     }
+    // Strict mode turns coverage errors into status 2. A genuine cancellation keeps its
+    // 128+signal status: a coverage gate must never turn a signal into a plain failure.
     completion.status = if failed && collector.config.strict && test_status < 128 {
         2
     } else {

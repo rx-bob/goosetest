@@ -2,6 +2,7 @@
 namespace command_test;
 
 import goosetest;
+import src.coverage.collector;
 import src.execution.command;
 import src.platform.process;
 
@@ -84,4 +85,26 @@ fn test_continue_requires_cleanup_and_reaping(outer: goosetest::Test&) {
     result.outcome = process::Outcome.Cancelled;
     result.reaped = true;
     assert(!command::process_clean(result));
+}
+
+// The coverage run-end classification follows the final CLI status so a partial report
+// never claims a complete run.
+fn test_run_end_classification(outer: goosetest::Test&) {
+    var result = process::ProcessResult {
+        outcome: process::Outcome.Exited,
+        exit_code: 0,
+        pid: 42,
+        reaped: true,
+        ..
+    };
+    assert(command::run_end(result, 0) == coverage::RunEnd.Completed);
+    assert(command::run_end(result, 1) == coverage::RunEnd.Completed);
+    assert(command::run_end(result, 2) == coverage::RunEnd.Failed);
+    result.outcome = process::Outcome.Deadline;
+    assert(command::run_end(result, 2) == coverage::RunEnd.Deadline);
+    result.outcome = process::Outcome.Cancelled;
+    result.signal = 2;
+    assert(command::run_end(result, 130) == coverage::RunEnd.Cancelled);
+    result.outcome = process::Outcome.Exited;
+    assert(command::run_end(result, 130) == coverage::RunEnd.Cancelled);
 }

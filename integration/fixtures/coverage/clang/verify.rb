@@ -229,14 +229,13 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   # Two configured targets prove per-target isolation, the union denominator, and
   # reproducible bytes. The fixture keeps Goose text in .goose.data until materialized.
   multi_fixture = repo / 'integration/fixtures/coverage/multi_target'
-  multi_project = root / 'multi-project'
-  multi_fixture.rglob('**/*.goose.data').each do |template|
-    path = multi_project / template.relative_path_from(multi_fixture)
-    path = path.with_suffix('')
-    path.parent.mkdir(parents: true)
-    FixtureSupport.copy_file(template, path)
+  materialize = lambda do |name|
+    destination = root / name
+    FixtureSupport.materialize_templates(multi_fixture, destination)
+    FixtureSupport.copy_file(multi_fixture / 'goosetest.json', destination / 'goosetest.json')
+    destination
   end
-  FixtureSupport.copy_file(multi_fixture / 'goosetest.json', multi_project / 'goosetest.json')
+  multi_project = materialize.call('multi-project')
   reproducible = coverage_env.merge('SOURCE_DATE_EPOCH' => '1700000000')
   union_run = FixtureSupport.run_capture([cli, 'test', '--project', multi_project],
                                          chdir: root, env: reproducible, timeout: 600)
@@ -276,6 +275,154 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal(['core.goose', 'src/shared.goose'],
                               selected_report['files'].map { |entry| entry['path'] },
                               'unselected target contributed files')
+
+  # A filter and a non-default suite are recorded literally, and strict mode leaves a
+  # clean run at status 0.
+  filtered_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', multi_project, '--target', 'core', '--filter', '::test_shared',
+     '--suite', 'unit', '--coverage-strict'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert(filtered_run.status.zero?, 'filtered strict run failed',
+                        [filtered_run.stdout, filtered_run.stderr])
+  filtered_report = FixtureSupport.json_load(union_path)
+  FixtureSupport.assert_equal(['core'], filtered_report['targets'].map { |entry| entry['name'] },
+                              'filtered target set')
+  FixtureSupport.assert_equal(true, filtered_report['filtered'], 'filtered flag')
+  FixtureSupport.assert_equal('::test_shared', filtered_report['filter'], 'filter literal')
+  FixtureSupport.assert_equal('unit', filtered_report['suite'], 'suite literal')
+  FixtureSupport.assert_equal(false, filtered_report['incomplete'], 'filtered run incomplete')
+  FixtureSupport.assert_equal(2, filtered_report['summary']['covered'], 'filtered covered')
+  FixtureSupport.assert_equal(2, filtered_report['summary']['hits'], 'filtered hits')
+  filtered_shared = filtered_report['files'].find { |entry| entry['path'] == 'src/shared.goose' }
+  filtered_used = filtered_shared['functions'].find do |entry|
+    entry['qualified_name'] == 'shared::used'
+  end
+  FixtureSupport.assert_equal(1, filtered_used['hits'], 'filtered run lost executed hits')
+
+  # A fail-fast stop leaves later targets out of targets[] but marks the run incomplete.
+  fail_fast_project = materialize.call('fail-fast-project')
+  core_test = fail_fast_project / 'test/core/core_test.goose'
+  core_test.write_text(core_test.read_text +
+                       "\nfn test_failure(t: goosetest::Test&) {\n    t.assert_eq(1, 2);\n}\n")
+  fail_fast_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', fail_fast_project, '--fail-fast'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert_equal(1, fail_fast_run.status, 'fail-fast run status')
+  FixtureSupport.assert_includes(fail_fast_run.stdout, 'TARGET extra PROFILE debug: NOT RUN')
+  fail_fast_report = FixtureSupport.json_load(fail_fast_project / 'coverage/goose.json')
+  FixtureSupport.assert_equal(true, fail_fast_report['fail_fast'], 'fail_fast flag')
+  FixtureSupport.assert_equal(true, fail_fast_report['incomplete'], 'fail-fast incomplete')
+  FixtureSupport.assert_equal(['core'],
+                              fail_fast_report['targets'].map { |entry| entry['name'] },
+                              'skipped target recorded')
+  FixtureSupport.assert_equal(4, fail_fast_report['summary']['functions'],
+                              'fail-fast lost the executed target data')
+  FixtureSupport.assert(fail_fast_report['files'].none? { |entry| entry['path'] == 'extra.goose' },
+                        'skipped target contributed files')
+
+  # A crash after the test work keeps the profiles already flushed, marks the target
+  # partial with a deterministic error, and never keeps the previous run's numbers.
+  partial_project = materialize.call('partial-project')
+  partial_test = partial_project / 'test/core/core_test.goose'
+  partial_test.write_text(<<~'GOOSE')
+    namespace core_only_test;
+
+    import goosetest;
+    import src.shared;
+
+    fn test_shared(t: goosetest::Test&) {
+        t.assert_eq(7, shared::used());
+        exit(0);
+    }
+  GOOSE
+  crash_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', partial_project, '--target', 'core'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, crash_run.status, 'crash run status')
+  partial_path = partial_project / 'coverage/goose.json'
+  crash_report = FixtureSupport.json_load(partial_path)
+  FixtureSupport.assert_equal(true, crash_report['incomplete'], 'crash run complete')
+  crash_target = crash_report['targets'].first
+  FixtureSupport.assert_equal('core', crash_target['name'], 'crash target')
+  FixtureSupport.assert_equal('incomplete', crash_target['status'], 'crash target status')
+  FixtureSupport.assert_equal('target ended before the run completed', crash_target['error'],
+                              'crash target error')
+  shared_file = crash_report['files'].find { |entry| entry['path'] == 'src/shared.goose' }
+  shared_used = shared_file['functions'].find { |entry| entry['qualified_name'] == 'shared::used' }
+  FixtureSupport.assert_equal(1, shared_used['hits'], 'crash lost partial hits')
+
+  # A deadline kill produces no profiles at all: the report still explains the target,
+  # and the data from the earlier partial run is gone rather than stale.
+  partial_test.write_text(<<~'GOOSE')
+    namespace core_only_test;
+
+    import goosetest;
+    import os;
+    import src.shared;
+
+    fn test_slow(t: goosetest::Test&) {
+        t.assert_eq(7, shared::used());
+        sleep(5.0);
+    }
+  GOOSE
+  deadline_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', partial_project, '--target', 'core', '--run-timeout-seconds', '1'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, deadline_run.status, 'deadline run status')
+  deadline_report = FixtureSupport.json_load(partial_path)
+  FixtureSupport.assert_equal(true, deadline_report['incomplete'], 'deadline run complete')
+  deadline_target = deadline_report['targets'].first
+  FixtureSupport.assert_equal('incomplete', deadline_target['status'], 'deadline target status')
+  FixtureSupport.assert_equal('target exceeded its deadline before the run completed',
+                              deadline_target['error'], 'deadline target error')
+  shared_file = deadline_report['files'].find { |entry| entry['path'] == 'src/shared.goose' }
+  shared_used = shared_file['functions'].find { |entry| entry['qualified_name'] == 'shared::used' }
+  FixtureSupport.assert_equal(0, shared_used['hits'], 'deadline kept stale hits')
+
+  # An enabled run whose provider data never appears replaces a previous success with an
+  # explicit incomplete report; the passing test status survives unless strict is set.
+  no_data_project = materialize.call('no-data-project')
+  warm_run = FixtureSupport.run_capture([cli, 'test', '--project', no_data_project],
+                                        chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert(warm_run.status.zero?, 'no-data warm run failed',
+                        [warm_run.stdout, warm_run.stderr])
+  no_data_path = no_data_project / 'coverage/goose.json'
+  warm_report = FixtureSupport.json_load(no_data_path)
+  FixtureSupport.assert_equal(6, warm_report['summary']['functions'], 'warm report denominator')
+  FixtureSupport.assert_equal(false, warm_report['incomplete'], 'warm report incomplete')
+  tool_path = root / 'coverage-tools'
+  tool_path.mkpath
+  [goose, real_cc].each { |tool| (tool_path / File.basename(tool)).symlink_to(tool) }
+  without_tools = coverage_env.merge('PATH' => tool_path.to_s)
+  no_data_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', no_data_project, '--target', 'core'],
+    chdir: root, env: without_tools, timeout: 600
+  )
+  FixtureSupport.assert(no_data_run.status.zero?, 'no-data run changed the test status',
+                        [no_data_run.stdout, no_data_run.stderr])
+  FixtureSupport.assert_includes(no_data_run.stderr,
+                                 'WARNING: coverage core: llvm-profdata or llvm-cov is unavailable',
+                                 'provider warning missing')
+  no_data_report = FixtureSupport.json_load(no_data_path)
+  FixtureSupport.assert_equal(true, no_data_report['incomplete'], 'no-data report complete')
+  FixtureSupport.assert_equal(0, no_data_report['summary']['functions'],
+                              'no-data report kept stale functions')
+  FixtureSupport.assert(no_data_report['files'].empty?, 'no-data report kept stale files')
+  no_data_target = no_data_report['targets'].first
+  FixtureSupport.assert_equal('failed', no_data_target['status'], 'no-data target status')
+  FixtureSupport.assert_equal('llvm-profdata or llvm-cov is unavailable', no_data_target['error'],
+                              'no-data target error')
+  strict_no_data = FixtureSupport.run_capture(
+    [cli, 'test', '--project', no_data_project, '--target', 'core', '--coverage-strict'],
+    chdir: root, env: without_tools, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, strict_no_data.status, 'strict no-data status')
+  FixtureSupport.assert_equal(true, FixtureSupport.json_load(no_data_path)['incomplete'],
+                              'strict no-data report complete')
 end
 
 puts 'compiler wrapper, flush shim, and default coverage verification passed'

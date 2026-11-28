@@ -184,7 +184,15 @@ fn execute_targets(
         write_stderr(str("ERROR: execution lock release: ", closed, "\n"));
         status = 2;
     }
-    let completion = coverage::finish_report(collector, status);
+    // A selected target that never ran (fail-fast or a fatal earlier target) produced no
+    // coverage data. It is not reported as a target, but the run is not complete either.
+    var skipped = false;
+    for result in results {
+        if result.state == targets::State.NotRun {
+            skipped = true;
+        }
+    }
+    let completion = coverage::finish_report(collector, status, skipped);
     status = completion.status;
     print_target_summary(options, configuration, selected, results, status);
     if collector.config.enabled {

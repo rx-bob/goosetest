@@ -215,17 +215,35 @@ fn execute_target(options: arguments::Options&, execution: Execution,
         process::run(execute, options.project, run_limits)
     };
     let result = stage_status(ran, true);
-    if collector.config.enabled && test_coverage {
-        coverage::collect(collector, plan, execution.compiler_home, result, run_limits);
-    }
-    if result != 0 && result != 1 {
+    var outcome = Result {
+        status: result,
+        continue_allowed: true,
+    };
+    if result == 0 || result == 1 {
+        outcome = record_completion(execution.fd, execution.completion_path, target, result);
+    } else {
         diagnose("execution", target, ran);
-        return Result {
-            status: result,
-            continue_allowed: process_clean(ran),
-        };
+        outcome.continue_allowed = process_clean(ran);
     }
-    return record_completion(execution.fd, execution.completion_path, target, result);
+    if collector.config.enabled && test_coverage {
+        coverage::collect(collector, plan, execution.compiler_home,
+            run_end(ran, outcome.status), run_limits);
+    }
+    return outcome;
+}
+
+// Coverage reports partial data against the same final status the CLI target summary uses.
+fn run_end(result: process::ProcessResult, status: i32) -> coverage::RunEnd {
+    if result.outcome == process::Outcome.Cancelled || status >= 128 {
+        return coverage::RunEnd.Cancelled;
+    }
+    if result.outcome == process::Outcome.Deadline {
+        return coverage::RunEnd.Deadline;
+    }
+    if status == 2 {
+        return coverage::RunEnd.Failed;
+    }
+    return coverage::RunEnd.Completed;
 }
 
 fn record_completion(fd: i32, completion_path: const u8[:], target: Target, result: i32) -> Result {

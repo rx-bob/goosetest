@@ -57,14 +57,22 @@ fn test_has_suffix(outer: goosetest::Test&) {
     assert(!coverage::has_suffix("sample.goose", ".c"));
 }
 
-fn test_process_completed(outer: goosetest::Test&) {
-    assert(coverage::process_completed(0));
-    assert(coverage::process_completed(1));
-    assert(!coverage::process_completed(2));
-    assert(!coverage::process_completed(130));
+fn test_run_end_status(outer: goosetest::Test&) {
+    assert(coverage::run_end_error(coverage::RunEnd.Completed) == "");
+    assert(coverage::run_end_error(coverage::RunEnd.Failed)
+        == "target ended before the run completed");
+    assert(coverage::run_end_error(coverage::RunEnd.Deadline)
+        == "target exceeded its deadline before the run completed");
+    assert(coverage::run_end_error(coverage::RunEnd.Cancelled)
+        == "target was cancelled before the run completed");
+    assert(coverage::target_status(coverage::RunEnd.Completed) == coverage::TargetStatus.Complete);
+    assert(coverage::target_status(coverage::RunEnd.Failed) == coverage::TargetStatus.Incomplete);
+    assert(coverage::target_status(coverage::RunEnd.Deadline) == coverage::TargetStatus.Incomplete);
+    assert(coverage::target_status(coverage::RunEnd.Cancelled) == coverage::TargetStatus.Incomplete);
 }
 
-fn check_fail(process_status: i32, ready: bool, expected: coverage::TargetStatus) {
+fn check_fail(end: coverage::RunEnd, ready: bool, expected: coverage::TargetStatus,
+    expected_error: const u8[:]) {
     with_collector("p") {
         collector =>
         var plan = coverage::TargetPlan {
@@ -75,11 +83,11 @@ fn check_fail(process_status: i32, ready: bool, expected: coverage::TargetStatus
             plan.backend = coverage::Backend.Llvm;
             plan.compiler.append("/usr/bin/clang");
         }
-        assert(!coverage::fail_target(collector, plan, "", process_status, "profile merge failed"));
+        assert(!coverage::fail_target(collector, plan, "", end, "profile merge failed"));
         assert(collector.failure);
         assert(collector.targets.len == 1);
         assert(coverage::span_text(collector, collector.targets[0].target) == "default");
-        assert(coverage::span_text(collector, collector.targets[0].error) == "profile merge failed");
+        assert(coverage::span_text(collector, collector.targets[0].error) == expected_error);
         assert(collector.targets[0].status == expected);
         if ready {
             assert(coverage::span_text(collector, collector.targets[0].compiler) == "/usr/bin/clang");
@@ -92,14 +100,20 @@ fn check_fail(process_status: i32, ready: bool, expected: coverage::TargetStatus
 }
 
 fn test_fail_target_status(outer: goosetest::Test&) {
-    check_fail(0, true, coverage::TargetStatus.Failed);
-    check_fail(1, true, coverage::TargetStatus.Failed);
-    check_fail(2, true, coverage::TargetStatus.Incomplete);
-    check_fail(130, true, coverage::TargetStatus.Incomplete);
-    check_fail(0, false, coverage::TargetStatus.Failed);
+    check_fail(coverage::RunEnd.Completed, true, coverage::TargetStatus.Failed,
+        "profile merge failed");
+    check_fail(coverage::RunEnd.Failed, true, coverage::TargetStatus.Incomplete,
+        "target ended before the run completed");
+    check_fail(coverage::RunEnd.Deadline, true, coverage::TargetStatus.Incomplete,
+        "target exceeded its deadline before the run completed");
+    check_fail(coverage::RunEnd.Cancelled, true, coverage::TargetStatus.Incomplete,
+        "target was cancelled before the run completed");
+    check_fail(coverage::RunEnd.Completed, false, coverage::TargetStatus.Failed,
+        "profile merge failed");
 }
 
-fn check_map(project: u8[:], process_status: i32, expected: coverage::TargetStatus) {
+fn check_map(project: u8[:], end: coverage::RunEnd, expected: coverage::TargetStatus,
+    expected_error: const u8[:]) {
     with_collector(project[..]) {
         collector =>
         var plan = prepared_plan(collector, "default");
@@ -147,11 +161,11 @@ fn check_map(project: u8[:], process_status: i32, expected: coverage::TargetStat
             mapping: mapping,
             compiled: compiled,
         };
-        assert(coverage::map_target(collector, plan, process_status, input));
+        assert(coverage::map_target(collector, plan, end, input));
         assert(collector.targets.len == 1);
         assert(coverage::span_text(collector, collector.targets[0].target) == "default");
         assert(coverage::span_text(collector, collector.targets[0].compiler) == "/usr/bin/clang");
-        assert(coverage::span_text(collector, collector.targets[0].error) == "");
+        assert(coverage::span_text(collector, collector.targets[0].error) == expected_error);
         assert(collector.targets[0].status == expected);
         assert(collector.targets[0].backend == coverage::Backend.Llvm);
         assert(collector.targets[0].hit_count == 0);
@@ -168,10 +182,13 @@ fn test_map_target_status(outer: goosetest::Test&) {
     filesystem_support::write(project,
         "goosetest_generated/coverage/default/debug/export.json",
         "{\"data\":[{\"functions\":[{\"name\":\"sample_called_g1\",\"count\":2}]}]}");
-    check_map(project, 0, coverage::TargetStatus.Complete);
-    check_map(project, 1, coverage::TargetStatus.Complete);
-    check_map(project, 2, coverage::TargetStatus.Incomplete);
-    check_map(project, 130, coverage::TargetStatus.Incomplete);
+    check_map(project, coverage::RunEnd.Completed, coverage::TargetStatus.Complete, "");
+    check_map(project, coverage::RunEnd.Failed, coverage::TargetStatus.Incomplete,
+        "target ended before the run completed");
+    check_map(project, coverage::RunEnd.Deadline, coverage::TargetStatus.Incomplete,
+        "target exceeded its deadline before the run completed");
+    check_map(project, coverage::RunEnd.Cancelled, coverage::TargetStatus.Incomplete,
+        "target was cancelled before the run completed");
 }
 
 fn gcov_plan(collector: coverage::Collector&, project: const u8[:]) -> coverage::TargetPlan {

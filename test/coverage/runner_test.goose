@@ -11,7 +11,8 @@ import test_support.filesystem;
 import test_support.selfhost;
 
 fn with_collector<F>(project: const u8[:], output: const u8[:], strict: bool, enabled: bool,
-    epoch: i64 = -1) {
+    epoch: i64 = -1, filter: const u8[:] = "", suite: const u8[:] = "all",
+    filtered: bool = false, fail_fast: bool = false) {
     var arena: u8[>..] = [];
     var hits: coverage::HitRecord[>..] = [];
     var files: coverage::Span[>..] = [];
@@ -21,6 +22,11 @@ fn with_collector<F>(project: const u8[:], output: const u8[:], strict: bool, en
             epoch: epoch,
             project: project,
             output: output,
+            profile: "debug",
+            suite: suite,
+            filter: filter,
+            filtered: filtered,
+            fail_fast: fail_fast,
             strict: strict,
         }, arena, hits, files, targets);
     F(collector);
@@ -144,6 +150,39 @@ fn test_strict_status(outer: goosetest::Test&) {
             "provider failed", "", coverage::Backend.Unknown);
         let completion = coverage::finish_report(collector, 0);
         assert(completion.status == 2);
+        assert(completion.written);
+        // Strict also gates a passing test run that produced a coverage error.
+        let failing_tests = coverage::finish(collector, 1);
+        assert(failing_tests.status == 2);
+        // A genuine cancellation keeps 128+signal even under strict.
+        let cancelled = coverage::finish(collector, 130);
+        assert(cancelled.status == 130);
+        assert(cancelled.written);
+    }
+    with_collector(project[..], "coverage/non-strict.json", false, true) {
+        collector =>
+        coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
+            "provider failed", "", coverage::Backend.Unknown);
+        // Without strict the test status wins, including an assertion failure.
+        let passing = coverage::finish(collector, 0);
+        assert(passing.status == 0);
+        let failing = coverage::finish(collector, 1);
+        assert(failing.status == 1);
+    }
+    with_collector(project[..], "coverage/no-data.json", true, true) {
+        collector =>
+        // No provider data is a coverage error under strict.
+        let completion = coverage::finish(collector, 0);
+        assert(completion.status == 2);
+        assert(completion.written);
+    }
+    with_collector(project[..], "coverage/skipped-strict.json", true, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        // A skipped target is an incomplete run, not a coverage error, so strict keeps
+        // the test status. Fail-fast implies a nonzero status before this point.
+        let completion = coverage::finish(collector, 1, true);
+        assert(completion.status == 1);
         assert(completion.written);
     }
 }
@@ -282,4 +321,151 @@ fn test_deterministic_rendering(outer: goosetest::Test&) {
     assert(read_file(str(project, "/coverage/second.json"), second));
     assert(first == second);
     assert(find(first[..], "\"generated_at\":1700000000") >= 0);
+}
+
+// A filtered or non-all-suite run records the literal selection and the filtered flag.
+fn test_filtered_flags(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    with_collector(project[..], "coverage/filtered.json", false, true, -1, "::test_first", "unit",
+        true, false) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        let completion = coverage::finish(collector, 0);
+        assert(completion.written);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/filtered.json"), report));
+        assert(find(report[..], "\"filtered\":true") >= 0);
+        assert(find(report[..], "\"filter\":\"::test_first\"") >= 0);
+        assert(find(report[..], "\"suite\":\"unit\"") >= 0);
+        assert(find(report[..], "\"incomplete\":false") >= 0);
+    }
+    with_collector(project[..], "coverage/unfiltered.json", false, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        assert(coverage::finish(collector, 0).written);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/unfiltered.json"), report));
+        assert(find(report[..], "\"filtered\":false") >= 0);
+        assert(find(report[..], "\"filter\":\"\"") >= 0);
+        assert(find(report[..], "\"suite\":\"all\"") >= 0);
+    }
+}
+
+// Fail-fast skips later targets: they stay out of targets[] but the run is not complete.
+fn test_fail_fast_incomplete(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    with_collector(project[..], "coverage/completed.json", false, true, -1, "", "all", false, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        let completion = coverage::finish(collector, 1, false);
+        assert(completion.status == 1);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/completed.json"), report));
+        assert(find(report[..], "\"incomplete\":false") >= 0);
+    }
+    with_collector(project[..], "coverage/skipped.json", false, true, -1, "", "all", false, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        let completion = coverage::finish(collector, 1, true);
+        assert(completion.status == 1);
+        assert(completion.functions == 2);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/skipped.json"), report));
+        assert(find(report[..], "\"fail_fast\":true") >= 0);
+        assert(find(report[..], "\"incomplete\":true") >= 0);
+        assert(find(report[..], "\"name\":\"core\"") >= 0);
+        assert(find(report[..], "\"name\":\"extra\"") < 0);
+        assert(find(report[..], "extra.goose") < 0);
+    }
+}
+
+fn add_partial(collector: coverage::Collector&, target: const u8[:], entry: const u8[:],
+    status: coverage::TargetStatus, error: const u8[:]) {
+    let files: const u8[:][1] = [entry];
+    let functions: coverage::FunctionHit[1] = [coverage::FunctionHit {
+            qualified_name: "main",
+            file: entry,
+            line: 4,
+            hits: 1,
+        }];
+    coverage::add_result(collector, coverage::ProviderResult {
+            target: target,
+            profile: "debug",
+            compiler: "/usr/bin/clang",
+            backend: coverage::Backend.Llvm,
+            accuracy: coverage::Accuracy.Exact,
+            status: status,
+            error: error,
+            files: files,
+            functions: functions,
+        });
+}
+
+// A crash, deadline, or cancellation keeps the profiles already written and marks the
+// target partial with a deterministic error instead of dropping its hits.
+fn test_partial_after_crash(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    with_collector(project[..], "coverage/partial.json", false, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        add_partial(collector, "extra", "extra.goose", coverage::TargetStatus.Incomplete,
+            "target exceeded its deadline before the run completed");
+        let completion = coverage::finish(collector, 2);
+        assert(completion.status == 2);
+        assert(completion.written);
+        assert(completion.functions == 3);
+        assert(completion.covered == 3);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/partial.json"), report));
+        assert(find(report[..], "\"incomplete\":true") >= 0);
+        assert(find(report[..], "\"name\":\"core\"") >= 0);
+        assert(find(report[..], "\"name\":\"extra\"") >= 0);
+        assert(find(report[..], "\"status\":\"complete\"") >= 0);
+        assert(find(report[..], "\"status\":\"incomplete\"") >= 0);
+        assert(find(report[..], "target exceeded its deadline before the run completed") >= 0);
+        assert(find(report[..], "\"functions\":3,\"covered\":3,\"hits\":4") >= 0);
+    }
+    with_collector(project[..], "coverage/cancelled.json", false, true) {
+        collector =>
+        add_partial(collector, "default", "tests.goose", coverage::TargetStatus.Incomplete,
+            "target was cancelled before the run completed");
+        let completion = coverage::finish(collector, 130);
+        assert(completion.status == 130);
+        assert(completion.written);
+        assert(completion.covered == 1);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/cancelled.json"), report));
+        assert(find(report[..], "\"incomplete\":true") >= 0);
+        assert(find(report[..], "target was cancelled before the run completed") >= 0);
+    }
+}
+
+// An enabled run with no provider data replaces any previous report with an explicit
+// incomplete zero-function document, so a stale success cannot look current.
+fn test_no_data_not_stale(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    filesystem_support::directory(project, "coverage");
+    filesystem_support::write(project, "coverage/goose.json",
+        "{\"schema_version\":1,\"stale-marker\":true,\"summary\":{\"functions\":9}}\n");
+    with_collector(project[..], "coverage/goose.json", false, true) {
+        collector =>
+        let completion = coverage::finish(collector, 2);
+        assert(completion.written);
+        assert(completion.functions == 0);
+        assert(completion.covered == 0);
+        assert(completion.status == 2);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/goose.json"), report));
+        assert(find(report[..], "stale-marker") < 0);
+        assert(find(report[..], "\"incomplete\":true") >= 0);
+        assert(find(report[..], "\"targets\":[]") >= 0);
+        assert(find(report[..], "\"files\":[]") >= 0);
+        assert(find(report[..], "\"summary\":{\"functions\":0,\"covered\":0,\"hits\":0") >= 0);
+        assert(find(report[..], "\"code\":\"no_provider_data\"") >= 0);
+        assert(find(report[..], "coverage produced no provider data") >= 0);
+    }
 }
