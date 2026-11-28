@@ -69,7 +69,6 @@ subsystem suite paths:
   "version": 1,
   "targets": [{
     "name": "core",
-    "entry": "goosetest_core.goose",
     "tests": [
       {"path": "tests/request", "kind": "unit"},
       {"path": "tests/http", "kind": "unit"}
@@ -78,6 +77,9 @@ subsystem suite paths:
   }]
 }
 ```
+
+No authored root module is needed; declare any packages the suites require in
+`main.goose` or in `packages`.
 
 The maintained fixture already converts six URL and HTTP checks with exact IDs.
 Next, use a migration ledger to move another bounded subsystem batch; keep every

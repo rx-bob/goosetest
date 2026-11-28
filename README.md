@@ -26,30 +26,47 @@ Installs the `goosetest` CLI into `~/.local/bin` (override the prefix with `GOOS
 
 ## Configuration
 
-Create a `goosetest_root.goose` entry point in your project root (pointing to your `goosetest` checkout):
+No root module is needed. `goosetest` writes one sentinel-guarded
+`.goosetest_runner.goose` immediately before compiling, removes it before the tests
+run, and keeps every persistent artifact (compiler caches, test binary, completion
+record, coverage scratch) in an out-of-tree cache under `$XDG_CACHE_HOME/goosetest`
+(or `$GOOSETEST_CACHE`, or `--cache-root`). No generated file survives a run;
+`--keep-generated` is the only way to retain the generated source.
+
+By default, `goosetest` discovers unit tests in `test/` (mirroring `src/`) and
+integration tests in `integration/`. Package declarations come from
+`main.goose`:
 
 ```goose
 import goosetest from "../goosetest";
-import goosetest_generated.runner;
-
-fn main() {
-    exit(goosetest_generated::run_all());
-}
+import helper from "../helper";
 ```
 
-By default, `goosetest` discovers unit tests in `test/` (mirroring `src/`) and integration tests in `integration/`. To keep tests in custom directories or define named build targets, add a `goosetest.json`:
+The `goosetest` package itself also resolves from `$GOOSETEST_RUNTIME`, from
+`<prefix>/share/goosetest` beside an installed CLI, or from a development checkout
+ancestor, so a consumer project can declare nothing at all. To keep tests in
+custom directories, define named targets, or pin native sources and run hooks, add
+a `goosetest.json`:
 
 ```json
 {
   "version": 1,
   "targets": [{
     "name": "core",
-    "entry": "goosetest_core.goose",
     "tests": [{"path": "tests/request", "kind": "unit"}],
+    "build": "core.build",
+    "setup": "test_support.setup::prepare",
+    "teardown": "test_support.setup::cleanup",
     "mirror": {"policy": "off", "pairs": []}
   }]
 }
 ```
+
+Top-level and per-target `packages` map package names to sources and override
+`main.goose`; `targets[].entry` no longer exists and is rejected as an unknown
+field. Earlier versions also required an authored root module and left a checked-in
+generated directory in the project; both are gone, and an existing project should
+delete them rather than keep them in sync.
 
 ## Usage
 

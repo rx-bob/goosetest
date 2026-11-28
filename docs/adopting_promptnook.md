@@ -2,8 +2,7 @@
 
 Promptnook can keep domain modules such as `users/`, `workspaces/`, and
 `db/` under the Goose project root. Configure separate targets for deterministic
-domain cases and database-bound cases, with independent entry files and compiler
-sidecars:
+domain cases and database-bound cases, with independent `build` sidecars:
 
 ```sh
 goosetest test --target core --profile optimized --offline
