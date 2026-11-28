@@ -12,6 +12,7 @@ import src.coverage.llvm_parse;
 import src.coverage.mapping;
 import src.coverage.model;
 import src.coverage.source_index;
+import src.platform.process;
 import test_support.filesystem;
 import test_support.selfhost;
 
@@ -32,6 +33,7 @@ fn prepared_plan(collector: coverage::Collector&, target: const u8[:]) -> covera
     var plan = coverage::TargetPlan {
         target: target,
         ready: true,
+        backend: coverage::Backend.Llvm,
     };
     coverage::fill_paths(collector, plan, "tests");
     plan.compiler.append("/usr/bin/clang");
@@ -70,6 +72,7 @@ fn check_fail(process_status: i32, ready: bool, expected: coverage::TargetStatus
             ready: ready,
         };
         if ready {
+            plan.backend = coverage::Backend.Llvm;
             plan.compiler.append("/usr/bin/clang");
         }
         assert(!coverage::fail_target(collector, plan, "", process_status, "profile merge failed"));
@@ -169,4 +172,30 @@ fn test_map_target_status(outer: goosetest::Test&) {
     check_map(project, 1, coverage::TargetStatus.Complete);
     check_map(project, 2, coverage::TargetStatus.Incomplete);
     check_map(project, 130, coverage::TargetStatus.Incomplete);
+}
+
+fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
+    with_collector("p") {
+        collector =>
+        var plan = coverage::TargetPlan {
+            target: "default",
+            ready: true,
+            backend: coverage::Backend.Gcov,
+        };
+        coverage::fill_paths(collector, plan, "tests");
+        plan.compiler.append("/opt/homebrew/bin/gcc-16");
+        let limits = process::Limits {
+            deadline_ms: 1000,
+            grace_ms: 0,
+        };
+        assert(!coverage::collect(collector, plan, "", 0, limits));
+        assert(collector.failure);
+        assert(collector.targets.len == 1);
+        assert(coverage::span_text(collector, collector.targets[0].error)
+            == "gcov collection is not implemented");
+        assert(coverage::span_text(collector, collector.targets[0].compiler)
+            == "/opt/homebrew/bin/gcc-16");
+        assert(collector.targets[0].backend == coverage::Backend.Gcov);
+        assert(collector.targets[0].status == coverage::TargetStatus.Failed);
+    }
 }

@@ -88,6 +88,7 @@ def main
                REPO / 'integration/fixtures/process/child.c', '-o', process_child], env, work)
     matrices = [
       ['self_host', [cli]], ['cli', [cli, oracle]], ['coverage/clang', [cli]], ['execution', [cli]],
+      ['coverage/provider', [cli]],
       ['artifacts', [cli]], ['limits', [cli]], ['configured', [cli]], ['targets', [cli]],
       ['profiles', [cli]],
       ['process', [process_oracle, process_child]],

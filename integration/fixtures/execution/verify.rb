@@ -93,8 +93,16 @@ Dir.mktmpdir('goosetest-execution-') do |temporary|
   # A finite native alarm also bounds the fixture if both framework and verifier fail.
   fixture = Pathname.new(__dir__) / 'process_tree.c'
   compiler_source = work / 'compiler.c'
+  # Coverage provider detection probes "<compiler> toolchain" before the build, so the
+  # hostile tree answers probes and hangs only for a real compilation invocation.
   compiler_source.write_text("#include \"#{fixture}\"\n" \
-                             "int main(void) { gt_pipeline_wait(); return 0; }\n")
+                             "#include <string.h>\n" \
+                             "int main(int argc, char **argv) {\n" \
+                             "  if (argc > 1 && (strcmp(argv[1], \"toolchain\") == 0 ||\n" \
+                             "                   strcmp(argv[1], \"--version\") == 0)) return 0;\n" \
+                             "  gt_pipeline_wait();\n" \
+                             "  return 0;\n" \
+                             "}\n")
   compiler = work / 'compiler with spaces'
   run_checked(['clang', '-std=c11', '-Wall', '-Wextra', '-Werror', compiler_source,
                '-o', compiler], timeout: 30)
@@ -185,6 +193,56 @@ Dir.mktmpdir('goosetest-execution-') do |temporary|
     [false, true].each { |cancel| interruption.call('compilation', cancel, profile) }
   end
   [false, true].each { |cancel| interruption.call('execution', cancel, 'debug') }
+
+  # Coverage detection probes the compiler before the build; cancelling that probe must
+  # end the run with the signal status instead of continuing into the build.
+  probe_source = work / 'probe_compiler.c'
+  probe_source.write_text("#include \"#{fixture}\"\n" \
+                          "#include <string.h>\n" \
+                          "int main(int argc, char **argv) {\n" \
+                          "  if (argc > 1 && strcmp(argv[1], \"toolchain\") == 0) gt_pipeline_wait();\n" \
+                          "  return 0;\n" \
+                          "}\n")
+  probe_compiler = work / 'probe compiler'
+  run_checked(['clang', '-std=c11', '-Wall', '-Wextra', '-Werror', probe_source,
+               '-o', probe_compiler], timeout: 30)
+  probe_root = project.call('coverage probe cancellation')
+  probe_process = FixtureSupport::OwnedProcess.new(
+    [cli, 'test', '--project', probe_root, '--compiler', probe_compiler,
+     '--compile-timeout-seconds', '30'], chdir: work, env: env
+  )
+  pids = []
+  begin
+    ready_by = FixtureSupport.monotonic + 20
+    while pids.empty?
+      pids = owned_tree.call(probe_root)
+      assert(probe_process.poll.nil?, 'probe pipeline exited before readiness',
+             probe_process.read_out)
+      assert(FixtureSupport.monotonic < ready_by, 'probe process tree never became ready')
+      sleep 0.02
+    end
+    probe_process.signal(Signal.list.fetch('INT'))
+    _stdout, stderr = probe_process.communicate(timeout: 15)
+    assert_equal(130, probe_process.returncode, 'cancelled probe status')
+    assert_includes(stderr, 'coverage probe for target default was cancelled',
+                    'missing probe cancellation diagnostic')
+    assert_includes(stderr, 'run incomplete', 'missing probe incomplete detail')
+    assert(!(probe_root / 'executed').exist?, 'cancelled probe executed a stale artifact')
+    FixtureSupport.wait_tree_stopped(pids, timeout: 5)
+  ensure
+    if probe_process.poll.nil?
+      probe_process.kill
+      probe_process.communicate(timeout: 5)
+    end
+    probe_process.close
+    (pids.empty? ? owned_tree.call(probe_root) : pids).each do |pid|
+      begin
+        Process.kill('KILL', pid)
+      rescue Errno::ESRCH
+        nil
+      end
+    end
+  end
 
   # A compiler claiming success without producing output must never succeed.
   compiler.write_text("#!/bin/sh\nexit 0\n")

@@ -10,6 +10,7 @@ import src.coverage.llvm_parse;
 import src.coverage.mapping;
 import src.coverage.merge;
 import src.coverage.model;
+import src.coverage.provider;
 import src.coverage.source_index;
 import src.coverage.source_index_io;
 import src.platform.process;
@@ -178,12 +179,13 @@ fn map_target(collector: Collector&, plan: TargetPlan, process_status: i32,
     } else {
         TargetStatus.Incomplete
     };
+    let selected = select(plan.backend);
     add_result(collector, ProviderResult {
             target: target_key(plan.target),
             profile: collector.config.profile,
             compiler: plan.compiler[..],
-            backend: Backend.Llvm,
-            accuracy: Accuracy.Exact,
+            backend: plan.backend,
+            accuracy: selected.accuracy,
             status: status,
             files: input.compiled.files[..],
             functions: functions[..]
@@ -191,12 +193,21 @@ fn map_target(collector: Collector&, plan: TargetPlan, process_status: i32,
     return true;
 }
 
-fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
-    process_status: i32, limits: process::Limits) -> bool {
+fn collectable(collector: Collector&, plan: TargetPlan, process_status: i32) -> bool {
     if !plan.ready {
         return false;
     }
-    if !provider_profiles(collector, plan, process_status, limits) {
+    if select(plan.backend).capabilities.profiles {
+        return true;
+    }
+    return fail_target(collector, plan, plan.target, process_status,
+        collection_error(plan.backend));
+}
+
+fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
+    process_status: i32, limits: process::Limits) -> bool {
+    if !collectable(collector, plan, process_status)
+        || !provider_profiles(collector, plan, process_status, limits) {
         return false;
     }
     var compiled_paths, source_names, names: u8[>..] = [], [], [];

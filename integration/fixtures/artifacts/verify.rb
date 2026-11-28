@@ -156,8 +156,16 @@ Dir.mktmpdir('goosetest-artifacts-') do |temporary|
   compiler = work / 'slow compiler'
   fixture = Pathname.new(__dir__).parent / 'execution/process_tree.c'
   compiler_source = work / 'compiler.c'
+  # Coverage provider detection probes "<compiler> toolchain" before the build, so the
+  # hostile tree answers probes and hangs only for a real compilation invocation.
   compiler_source.write_text("#include \"#{fixture}\"\n" \
-                             "int main(void) { gt_pipeline_wait(); return 0; }\n")
+                             "#include <string.h>\n" \
+                             "int main(int argc, char **argv) {\n" \
+                             "  if (argc > 1 && (strcmp(argv[1], \"toolchain\") == 0 ||\n" \
+                             "                   strcmp(argv[1], \"--version\") == 0)) return 0;\n" \
+                             "  gt_pipeline_wait();\n" \
+                             "  return 0;\n" \
+                             "}\n")
   run_checked(['clang', '-std=c11', '-Wall', '-Wextra', '-Werror', compiler_source,
                '-o', compiler], timeout: 30)
 

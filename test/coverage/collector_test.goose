@@ -26,6 +26,7 @@ fn prepared_plan(collector: coverage::Collector&, target: const u8[:]) -> covera
     var plan = coverage::TargetPlan {
         target: target,
         ready: true,
+        backend: coverage::Backend.Llvm,
     };
     coverage::fill_paths(collector, plan, "tests");
     plan.compiler.append("/usr/bin/clang");
@@ -75,6 +76,7 @@ fn test_plan_failure_keeps_honest_toolchain(outer: goosetest::Test&) {
     var detected = coverage::TargetPlan {
         target: "default",
         ready: true,
+        backend: coverage::Backend.Llvm,
     };
     detected.compiler.append("/usr/bin/clang");
     coverage::add_plan_failure(collector, detected, "default", coverage::TargetStatus.Failed,
@@ -82,6 +84,42 @@ fn test_plan_failure_keeps_honest_toolchain(outer: goosetest::Test&) {
     assert(coverage::span_text(collector, collector.targets[1].compiler) == "/usr/bin/clang");
     assert(collector.targets[1].backend == coverage::Backend.Llvm);
     assert(collector.targets.len == 2);
+}
+
+fn test_selection_warning_once(outer: goosetest::Test&) {
+    var arena: u8[>..] = [];
+    var hits: coverage::HitRecord[>..] = [];
+    var files: coverage::Span[>..] = [];
+    var targets: coverage::TargetRecord[>..] = [];
+    var collector = coverage::new_collector(coverage::CollectorConfig {
+            enabled: true,
+        }, arena, hits, files, targets);
+    var failed_build = coverage::TargetPlan {
+        ready: true,
+        backend: coverage::Backend.Llvm,
+    };
+    failed_build.compiler.append("/usr/bin/clang");
+    coverage::fail_plan(collector, failed_build, "first", coverage::TargetStatus.Failed,
+        "compilation failed");
+    assert(!collector.selection_warned);
+    assert(collector.targets.len == 1);
+    let unsupported = coverage::TargetPlan {
+        selection: true,
+        backend: coverage::Backend.Unknown,
+        error: "unsupported C compiler",
+    };
+    coverage::fail_plan(collector, unsupported, "second", coverage::TargetStatus.Failed,
+        "unsupported C compiler");
+    assert(collector.selection_warned);
+    assert(collector.targets.len == 2);
+    coverage::fail_plan(collector, unsupported, "third", coverage::TargetStatus.Failed,
+        "unsupported C compiler");
+    assert(collector.selection_warned);
+    assert(collector.targets.len == 3);
+    assert(coverage::span_text(collector, collector.targets[2].target) == "third");
+    assert(coverage::span_text(collector, collector.targets[2].error)
+        == "unsupported C compiler");
+    assert(collector.targets[2].backend == coverage::Backend.Unknown);
 }
 
 fn test_warning_line(outer: goosetest::Test&) {
@@ -184,6 +222,7 @@ fn test_clean_target(outer: goosetest::Test&) {
     filesystem_support::write(project, str(root, "/exit.c"), "stale");
     filesystem_support::write(project, str(root, "/compile.log"), "stale");
     filesystem_support::write(project, str(root, "/toolchain.txt"), "stale");
+    filesystem_support::write(project, str(root, "/compiler-version.txt"), "stale");
     filesystem_support::write(project, str(root, "/unrelated.txt"), "keep");
     with_collector(project[..], "debug") {
         collector =>
@@ -196,6 +235,7 @@ fn test_clean_target(outer: goosetest::Test&) {
         assert(!file_exists(str(project, "/", root, "/exit.c")));
         assert(!file_exists(str(project, "/", root, "/compile.log")));
         assert(!file_exists(str(project, "/", root, "/toolchain.txt")));
+        assert(!file_exists(str(project, "/", root, "/compiler-version.txt")));
         assert(file_exists(str(project, "/", root, "/profiles/keep.txt")));
         assert(file_exists(str(project, "/", root, "/unrelated.txt")));
     }
@@ -227,6 +267,32 @@ fn test_test_environment(outer: goosetest::Test&) {
         assert(entries.len == 1);
         assert(entries[0]
             == "LLVM_PROFILE_FILE=goosetest_generated/coverage/default/debug/profiles/%p.profraw");
+    }
+}
+
+fn test_gcov_environment(outer: goosetest::Test&) {
+    with_collector("p", "debug") {
+        collector =>
+        var plan = coverage::TargetPlan {
+            target: "default",
+            ready: true,
+            backend: coverage::Backend.Gcov,
+        };
+        coverage::fill_paths(collector, plan, "tests");
+        plan.compiler.append("/opt/homebrew/bin/gcc-16");
+        var entries: const u8[:][>..] = [];
+        var storage: u8[>..] = [];
+        assert(coverage::build_environment(plan, entries, storage));
+        assert(entries.len == 5);
+        assert(entries[1] == "GOOSETEST_COVERAGE_PROVIDER=gcov");
+        assert(entries[2] == "GOOSETEST_COVERAGE_REAL_CC=/opt/homebrew/bin/gcc-16");
+        var test_entries: const u8[:][>..] = [];
+        var test_storage: u8[>..] = [];
+        assert(coverage::test_environment(plan, test_entries, test_storage));
+        assert(test_entries.len == 0);
+        assert(coverage::collection_error(coverage::Backend.Gcov)
+            == "gcov collection is not implemented");
+        assert(coverage::collection_error(coverage::Backend.Llvm) == "");
     }
 }
 

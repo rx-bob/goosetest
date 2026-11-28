@@ -6,6 +6,7 @@ import os;
 import src.coverage.llvm_parse;
 import src.coverage.mapping;
 import src.coverage.model;
+import src.coverage.provider;
 import src.coverage.source_index;
 import src.platform.process;
 
@@ -15,6 +16,7 @@ struct Tools {
 }
 struct BuildConfig {
     real_compiler: const u8[:] = "",
+    provider: const u8[:] = "",
     shim: const u8[:] = "",
     log: const u8[:] = "",
 }
@@ -78,7 +80,8 @@ fn append_entry(storage: u8[>..]&, starts: i64[>..]&, lengths: i64[>..]&, name: 
 
 fn append_build_environment(entries: const u8[:][>..]&, storage: u8[>..]&,
     config: BuildConfig) -> bool {
-    if config.real_compiler.len == 0 || config.shim.len == 0 || config.log.len == 0 {
+    if config.real_compiler.len == 0 || config.provider.len == 0 || config.shim.len == 0
+        || config.log.len == 0 {
         return false;
     }
     var starts: i64[>..] = [];
@@ -86,7 +89,7 @@ fn append_build_environment(entries: const u8[:][>..]&, storage: u8[>..]&,
     if !append_entry(storage, starts, lengths, "GOOSETEST_COVERAGE_CC", "1") {
         return false;
     }
-    if !append_entry(storage, starts, lengths, "GOOSETEST_COVERAGE_PROVIDER", "llvm") {
+    if !append_entry(storage, starts, lengths, "GOOSETEST_COVERAGE_PROVIDER", config.provider) {
         return false;
     }
     if !append_entry(storage, starts, lengths, "GOOSETEST_COVERAGE_REAL_CC", config.real_compiler) {
@@ -249,50 +252,6 @@ fn map_result(parsed: ParseResult, index: SourceIndexBuffers&,
     return map(parsed.symbols, index, buffers);
 }
 
-fn path_has_slash(path: const u8[:]) -> bool {
-    for value in path {
-        if value == '/' {
-            return true;
-        }
-    }
-    return false;
-}
-
-fn find_tool(name: const u8[:], output: u8[>..]&) -> bool {
-    if name.len == 0 {
-        return false;
-    }
-    if path_has_slash(name) {
-        if !file_exists(name) {
-            return false;
-        }
-        output.append(name);
-        return true;
-    }
-    var path: u8[>..] = [];
-    if !env("PATH", path) || path.len == 0 {
-        return false;
-    }
-    var start = 0;
-    for index in 0..path.len + 1 {
-        if index == path.len || path[index] == ':' {
-            let directory = path[start..index];
-            var candidate: u8[>..] = [];
-            if directory.len == 0 {
-                candidate = str(name);
-            } else {
-                candidate = str(directory, "/", name);
-            }
-            if file_exists(candidate) {
-                output.append(candidate);
-                return true;
-            }
-            start = index + 1;
-        }
-    }
-    return false;
-}
-
 fn trim_end(value: u8[>..]&) {
     while value.len > 0 && (value[value.len - 1] == '\n' || value[value.len - 1] == '\r'
         || value[value.len - 1] == ' ') {
@@ -348,57 +307,4 @@ fn detect_tools(scratch: const u8[:], limits: process::Limits, storage: u8[>..]&
     tools.profdata = storage[profdata_start..profdata_end];
     tools.cov = storage[cov_start..cov_end];
     return true;
-}
-
-fn line_end(text: const u8[:], start: i64) -> i64 {
-    var index = start;
-    while index < text.len && text[index] != '\n' && text[index] != '\r' {
-        index += 1;
-    }
-    return index;
-}
-
-fn toolchain_compiler(text: const u8[:], output: u8[>..]&) -> bool {
-    let marker = "C compiler:";
-    var at = 0;
-    while at + marker.len <= text.len {
-        if text[at..at + marker.len] == marker {
-            var start = line_end(text, at) + 1;
-            if start >= text.len {
-                return false;
-            }
-            while start < text.len && (text[start] == ' ' || text[start] == '\t') {
-                start += 1;
-            }
-            let finish = line_end(text, start);
-            if finish <= start || text[start] != '/' {
-                return false;
-            }
-            let path = text[start..finish];
-            if !file_exists(path) {
-                return false;
-            }
-            output.append(path);
-            return true;
-        }
-        at += 1;
-    }
-    return false;
-}
-
-fn detect_compiler(goose_path: const u8[:], project: const u8[:], child_capture: const u8[:],
-    tool_capture: const u8[:], limits: process::Limits, output: u8[>..]&) -> bool {
-    if goose_path.len > 0 && project.len > 0 {
-        let argv: const u8[:][2] = [goose_path, "toolchain"];
-        let result = process::run_to_file(argv, project, child_capture, limits);
-        var text: u8[>..] = [];
-        if result.outcome == process::Outcome.Exited && result.exit_code == 0
-            && read_file(tool_capture, text) {
-            delete_file(tool_capture);
-            if toolchain_compiler(text, output) {
-                return true;
-            }
-        }
-    }
-    return find_tool("clang", output) || find_tool("cc", output);
 }

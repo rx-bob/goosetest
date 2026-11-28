@@ -8,6 +8,7 @@ import src.arguments;
 import src.coverage.llvm;
 import src.coverage.merge;
 import src.coverage.model;
+import src.coverage.provider;
 import src.platform.coverage_io;
 import src.platform.process;
 
@@ -65,10 +66,15 @@ struct Collector {
     hits: HitRecord[>..]&,
     files: Span[>..]&,
     targets: TargetRecord[>..]&,
+    detection: Detection = Detection {
+        ..
+    },
     failure: bool = false,
+    selection_warned: bool = false,
 }
 struct TargetPlan {
     ready: bool = false,
+    selection: bool = false,
     target: const u8[:] = "",
     entry: const u8[:] = "",
     compiler: u8[..4096] = [],
@@ -78,7 +84,9 @@ struct TargetPlan {
     tool_binary: u8[..4096] = [],
     profdata_tool: u8[..4096] = [],
     cov_tool: u8[..4096] = [],
+    backend: Backend = Backend.Unknown,
     error: const u8[:] = "",
+    cancel_signal: i32 = 0,
 }
 struct Completion {
     status: i32 = 0,
@@ -173,18 +181,25 @@ fn add_failure(collector: Collector&, target: const u8[:], status: TargetStatus,
     collector.failure = true;
 }
 
-// A target whose toolchain was never detected makes no honest compiler or backend claim.
 fn add_plan_failure(collector: Collector&, plan: TargetPlan, target: const u8[:],
     status: TargetStatus, message: const u8[:]) {
-    if !plan.ready {
-        add_failure(collector, target, status, message, "", Backend.Unknown);
-        return;
-    }
-    add_failure(collector, target, status, message, plan.compiler[..], Backend.Llvm);
+    add_failure(collector, target, status, message, plan.compiler[..], plan.backend);
 }
 
 fn warn_failure(target: const u8[:], message: const u8[:]) {
     write_stderr(str("WARNING: coverage ", target, ": ", message, "\n"));
+}
+
+fn fail_plan(collector: Collector&, plan: TargetPlan, target: const u8[:],
+    status: TargetStatus, message: const u8[:]) {
+    add_plan_failure(collector, plan, target, status, message);
+    if plan.selection {
+        if collector.selection_warned {
+            return;
+        }
+        collector.selection_warned = true;
+    }
+    warn_failure(target, message);
 }
 
 fn warning_line(warning: Warning) -> u8[>..] {
@@ -255,27 +270,45 @@ fn clean_target(plan: TargetPlan&) -> bool {
     }
     return delete_old(plan, "export.json") && delete_old(plan, "merged.profdata")
         && delete_old(plan, "exit.c") && delete_old(plan, "compile.log")
-        && delete_old(plan, "toolchain.txt");
+        && delete_old(plan, "toolchain.txt") && delete_old(plan, "compiler-version.txt");
 }
 
-fn detect_provider(plan: TargetPlan&, options: arguments::Options&, limits: process::Limits) -> bool {
-    var child_capture: u8[>..] = [];
-    child_capture = str(plan.child_root, "/toolchain.txt");
-    var tool_capture: u8[>..] = [];
-    tool_capture = str(plan.tool_root, "/toolchain.txt");
-    var compiler: u8[>..] = [];
-    if !detect_compiler(options.compiler, options.project, child_capture, tool_capture, limits,
-        compiler) {
-        plan.error = "cannot determine the C compiler";
+fn ensure_detection(collector: Collector&, compiler: const u8[:], project: const u8[:],
+    scratch: const u8[:], limits: process::Limits) -> bool {
+    if collector.detection.status == ProbeStatus.Unprobed {
+        collector.detection = detect(compiler, project, scratch, limits);
+    }
+    return collector.detection.status == ProbeStatus.Ready;
+}
+
+fn select_provider(collector: Collector&, plan: TargetPlan&, options: arguments::Options&,
+    limits: process::Limits) -> bool {
+    if !ensure_detection(collector, options.compiler[..], options.project, plan.tool_root[..],
+        limits) {
+        plan.backend = collector.detection.backend;
+        plan.compiler.append(collector.detection.compiler[..]);
+        plan.error = failure_text(collector.detection.status);
+        plan.cancel_signal = collector.detection.cancel_signal;
+        plan.selection = true;
         return false;
     }
-    plan.compiler.append(compiler[..]);
+    let selected = select(collector.detection.backend);
+    plan.backend = selected.backend;
+    plan.compiler.append(collector.detection.compiler[..]);
+    if !selected.capabilities.instruments {
+        plan.error = failure_text(ProbeStatus.Unsupported);
+        plan.selection = true;
+        return false;
+    }
     var wrapper: u8[>..] = [];
     if coverage_io::self_path(wrapper) != 0 {
         plan.error = "cannot determine the goosetest executable";
         return false;
     }
     plan.wrapper.append(wrapper[..]);
+    if selected.backend != Backend.Llvm {
+        return true;
+    }
     var tool_storage: u8[>..] = [];
     var tools = Tools {
         ..
@@ -283,6 +316,7 @@ fn detect_provider(plan: TargetPlan&, options: arguments::Options&, limits: proc
     var missing: u8[>..] = [];
     if !detect_tools(plan.tool_root, limits, tool_storage, tools, missing) {
         plan.error = "llvm-profdata or llvm-cov is unavailable";
+        plan.selection = true;
         return false;
     }
     plan.profdata_tool.append(tools.profdata);
@@ -312,7 +346,7 @@ fn prepare(collector: Collector&, options: arguments::Options&, target_name: con
         deadline_ms: options.compile_timeout_seconds * 1000,
         grace_ms: 1000
     };
-    if !detect_provider(plan, options, limits) {
+    if !select_provider(collector, plan, options, limits) {
         return plan;
     }
     plan.ready = true;
@@ -323,12 +357,17 @@ fn build_environment(plan: TargetPlan, entries: const u8[:][>..]&, storage: u8[>
     if !plan.ready {
         return false;
     }
+    let selected = select(plan.backend);
+    if !selected.capabilities.instruments {
+        return false;
+    }
     var shim: u8[>..] = [];
     shim = str(plan.child_root, "/exit.c");
     var log: u8[>..] = [];
     log = str(plan.child_root, "/compile.log");
     return append_build_environment(entries, storage, BuildConfig {
             real_compiler: plan.compiler[..],
+            provider: selected.env_name,
             shim: shim[..],
             log: log[..]
         });
@@ -336,6 +375,13 @@ fn build_environment(plan: TargetPlan, entries: const u8[:][>..]&, storage: u8[>
 
 fn test_environment(plan: TargetPlan, entries: const u8[:][>..]&, storage: u8[>..]&) -> bool {
     if !plan.ready {
+        return false;
+    }
+    let selected = select(plan.backend);
+    if selected.backend == Backend.Gcov {
+        return true;
+    }
+    if !selected.capabilities.profiles {
         return false;
     }
     var profiles: u8[>..] = [];

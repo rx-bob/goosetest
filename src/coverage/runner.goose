@@ -123,7 +123,7 @@ fn finish(collector: Collector&, test_status: i32) -> Completion {
     } else if !written {
         warn_failure("report", "cannot write the coverage report");
     }
-    completion.status = if failed && collector.config.strict {
+    completion.status = if failed && collector.config.strict && test_status < 128 {
         2
     } else {
         test_status

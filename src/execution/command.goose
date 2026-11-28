@@ -134,17 +134,25 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
     var build_entries: const u8[:][>..] = [];
     var build_coverage = false;
     if collector.config.enabled {
-        if !plan.ready {
-            coverage::add_plan_failure(collector, plan, target_label(target),
+        if plan.cancel_signal > 0 {
+            coverage::fail_plan(collector, plan, target_label(target),
                 coverage::TargetStatus.Failed, plan.error);
-            coverage::warn_failure(target_label(target), plan.error);
+            write_stderr(str("ERROR: coverage probe for target ", target_label(target),
+                " was cancelled; run incomplete.\n"));
+            return Result {
+                status: 128 + plan.cancel_signal,
+                continue_allowed: false,
+            };
+        }
+        if !plan.ready {
+            coverage::fail_plan(collector, plan, target_label(target),
+                coverage::TargetStatus.Failed, plan.error);
         } else if coverage::build_environment(plan, build_entries, build_storage) {
             build_coverage = true;
             cc_path.append(plan.wrapper[..]);
         } else {
-            coverage::add_plan_failure(collector, plan, target_label(target),
+            coverage::fail_plan(collector, plan, target_label(target),
                 coverage::TargetStatus.Failed, "coverage build environment is unavailable");
-            coverage::warn_failure(target_label(target), "coverage build environment is unavailable");
             plan.ready = false;
         }
     }
@@ -167,9 +175,8 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
     let status = stage_status(built, false);
     if status != 0 {
         if collector.config.enabled && plan.ready {
-            coverage::add_plan_failure(collector, plan, target_label(target),
+            coverage::fail_plan(collector, plan, target_label(target),
                 coverage::TargetStatus.Failed, "compilation failed");
-            coverage::warn_failure(target_label(target), "compilation failed");
         }
         diagnose("compilation", target, built);
         return Result {
@@ -192,9 +199,8 @@ fn execute_target(options: arguments::Options&, execution: Execution,
         if coverage::test_environment(plan, test_entries, test_storage) {
             test_coverage = true;
         } else {
-            coverage::add_plan_failure(collector, plan, target_label(target),
+            coverage::fail_plan(collector, plan, target_label(target),
                 coverage::TargetStatus.Failed, "coverage test environment is unavailable");
-            coverage::warn_failure(target_label(target), "coverage test environment is unavailable");
             plan.ready = false;
         }
     }

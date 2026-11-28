@@ -15,6 +15,7 @@ fn test_build_environment(outer: goosetest::Test&) {
     var entries: const u8[:][>..] = [];
     let config = coverage::BuildConfig {
         real_compiler: "/usr/bin/clang",
+        provider: "llvm",
         shim: "/tmp/exit.c",
         log: "/tmp/coverage.log",
     };
