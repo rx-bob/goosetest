@@ -161,7 +161,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
     FixtureSupport.assert(directory.rglob('**/*.gcno').empty?,
                           '.gcno in project source', directory.to_s)
   end
-  log_path = target_root / 'debug/compile.log'
+  log_path = target_root / 'debug/compiled-c.txt'
   FixtureSupport.assert(log_path.file?, 'compile log is missing')
   log_lines = log_path.read_text.lines.map(&:chomp).reject(&:empty?)
   FixtureSupport.assert(!log_lines.empty?, 'compile log is empty')

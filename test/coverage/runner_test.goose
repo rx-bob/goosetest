@@ -167,7 +167,7 @@ fn test_strict_status(outer: goosetest::Test&) {
         coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
             "provider failed", "", coverage::Backend.Unknown);
         // Strict also gates a passing test run that produced a coverage error.
-        let failing_tests = coverage::finish(collector, 1);
+        let failing_tests = coverage::finish_report(collector, 1);
         assert(failing_tests.status == 2);
     }
     with_collector(project[..], "coverage/cancelled-strict.json", true, true) {
@@ -175,7 +175,7 @@ fn test_strict_status(outer: goosetest::Test&) {
         coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
             "provider failed", "", coverage::Backend.Unknown);
         // A genuine cancellation keeps 128+signal even under strict.
-        let cancelled = coverage::finish(collector, 130);
+        let cancelled = coverage::finish_report(collector, 130);
         assert(cancelled.status == 130);
         assert(cancelled.written);
     }
@@ -184,20 +184,20 @@ fn test_strict_status(outer: goosetest::Test&) {
         coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
             "provider failed", "", coverage::Backend.Unknown);
         // Without strict the test status wins, including an assertion failure.
-        let passing = coverage::finish(collector, 0);
+        let passing = coverage::finish_report(collector, 0);
         assert(passing.status == 0);
     }
     with_collector(project[..], "coverage/non-strict-assertion.json", false, true) {
         collector =>
         coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
             "provider failed", "", coverage::Backend.Unknown);
-        let failing = coverage::finish(collector, 1);
+        let failing = coverage::finish_report(collector, 1);
         assert(failing.status == 1);
     }
     with_collector(project[..], "coverage/no-data.json", true, true) {
         collector =>
         // No provider data is a coverage error under strict.
-        let completion = coverage::finish(collector, 0);
+        let completion = coverage::finish_report(collector, 0);
         assert(completion.status == 2);
         assert(completion.written);
     }
@@ -206,7 +206,7 @@ fn test_strict_status(outer: goosetest::Test&) {
         add_target(collector, "core", "core.goose", 1, 2);
         // A skipped target is an incomplete run, not a coverage error, so strict keeps
         // the test status. Fail-fast implies a nonzero status before this point.
-        let completion = coverage::finish(collector, 1, true);
+        let completion = coverage::finish_report(collector, 1, true);
         assert(completion.status == 1);
         assert(completion.written);
     }
@@ -247,7 +247,7 @@ fn test_two_target_union(outer: goosetest::Test&) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
         add_target(collector, "extra", "extra.goose", 1, 0);
-        let completion = coverage::finish(collector, 0);
+        let completion = coverage::finish_report(collector, 0);
         assert(completion.status == 0);
         assert(completion.written);
         assert(completion.covered == 3);
@@ -275,7 +275,7 @@ fn test_unselected_target_absent(outer: goosetest::Test&) {
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
-        let completion = coverage::finish(collector, 0);
+        let completion = coverage::finish_report(collector, 0);
         assert(completion.written);
         assert(completion.functions == 2);
         assert(completion.covered == 2);
@@ -340,13 +340,13 @@ fn test_deterministic_rendering(outer: goosetest::Test&) {
         first =>
         add_target(first, "core", "core.goose", 1, 2);
         add_target(first, "extra", "extra.goose", 1, 0);
-        assert(coverage::finish(first, 0).written);
+        assert(coverage::finish_report(first, 0).written);
     }
     with_collector(project[..], "coverage/second.json", false, true, 1700000000) {
         second =>
         add_target(second, "extra", "extra.goose", 1, 0);
         add_target(second, "core", "core.goose", 1, 2);
-        assert(coverage::finish(second, 0).written);
+        assert(coverage::finish_report(second, 0).written);
     }
     var first: u8[>..] = [];
     var second: u8[>..] = [];
@@ -364,7 +364,7 @@ fn test_filtered_flags(outer: goosetest::Test&) {
         true, false) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
-        let completion = coverage::finish(collector, 0);
+        let completion = coverage::finish_report(collector, 0);
         assert(completion.written);
         var report: u8[>..] = [];
         assert(read_file(str(project, "/coverage/filtered.json"), report));
@@ -376,7 +376,7 @@ fn test_filtered_flags(outer: goosetest::Test&) {
     with_collector(project[..], "coverage/unfiltered.json", false, true) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
-        assert(coverage::finish(collector, 0).written);
+        assert(coverage::finish_report(collector, 0).written);
         var report: u8[>..] = [];
         assert(read_file(str(project, "/coverage/unfiltered.json"), report));
         assert(find(report[..], "\"filtered\":false") >= 0);
@@ -392,7 +392,7 @@ fn test_fail_fast_incomplete(outer: goosetest::Test&) {
     with_collector(project[..], "coverage/completed.json", false, true, -1, "", "all", false, true) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
-        let completion = coverage::finish(collector, 1, false);
+        let completion = coverage::finish_report(collector, 1, false);
         assert(completion.status == 1);
         var report: u8[>..] = [];
         assert(read_file(str(project, "/coverage/completed.json"), report));
@@ -401,7 +401,7 @@ fn test_fail_fast_incomplete(outer: goosetest::Test&) {
     with_collector(project[..], "coverage/skipped.json", false, true, -1, "", "all", false, true) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
-        let completion = coverage::finish(collector, 1, true);
+        let completion = coverage::finish_report(collector, 1, true);
         assert(completion.status == 1);
         assert(completion.functions == 2);
         var report: u8[>..] = [];
@@ -446,7 +446,7 @@ fn test_partial_after_crash(outer: goosetest::Test&) {
         add_target(collector, "core", "core.goose", 1, 2);
         add_partial(collector, "extra", "extra.goose", coverage::TargetStatus.Incomplete,
             "target exceeded its deadline before the run completed");
-        let completion = coverage::finish(collector, 2);
+        let completion = coverage::finish_report(collector, 2);
         assert(completion.status == 2);
         assert(completion.written);
         assert(completion.functions == 3);
@@ -465,7 +465,7 @@ fn test_partial_after_crash(outer: goosetest::Test&) {
         collector =>
         add_partial(collector, "default", "tests.goose", coverage::TargetStatus.Incomplete,
             "target was cancelled before the run completed");
-        let completion = coverage::finish(collector, 130);
+        let completion = coverage::finish_report(collector, 130);
         assert(completion.status == 130);
         assert(completion.written);
         assert(completion.covered == 1);
@@ -486,7 +486,7 @@ fn test_no_data_not_stale(outer: goosetest::Test&) {
         "{\"schema_version\":1,\"stale-marker\":true,\"summary\":{\"functions\":9}}\n");
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>
-        let completion = coverage::finish(collector, 2);
+        let completion = coverage::finish_report(collector, 2);
         assert(completion.written);
         assert(completion.functions == 0);
         assert(completion.covered == 0);
@@ -515,7 +515,7 @@ fn test_preflight_abort_document(outer: goosetest::Test&) {
     with_collector(project[..], "coverage/goose.json", false, true, -1, "::missing", "unit", true,
         false) {
         collector =>
-        let completion = coverage::finish(collector, 2, false,
+        let completion = coverage::finish_report(collector, 2, false,
             "run ended before any target executed");
         assert(completion.written);
         assert(completion.status == 2);

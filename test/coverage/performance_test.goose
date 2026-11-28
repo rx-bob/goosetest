@@ -142,6 +142,7 @@ fn ready_plan(project: const u8[:], root: const u8[:]) -> coverage::TargetPlan {
         ready: true,
         target: "",
         entry: "goosetest_root.goose",
+        backend: coverage::Backend.Llvm,
     };
     plan.compiler.append("/usr/bin/clang");
     plan.wrapper.append(str(root, "/fake-wrapper"));
@@ -345,7 +346,7 @@ fn test_source_index_single_pass(outer: goosetest::Test&) {
     assert(coverage::build_index(project[..], duplicated[..], repeated)
         == coverage::SourceIndexError.TotalBytes);
     var callers: i64 = 0;
-    assert(scan_sources("build_index(collector", callers));
+    assert(scan_sources("build_index(project, compiled.files", callers));
     assert(callers == 1);
 }
 
@@ -368,10 +369,10 @@ fn test_report_written_once(outer: goosetest::Test&) {
     assert(read_file("src/cli.goose", cli));
     // Two call sites: the preflight abort writes the incomplete document, and the target
     // loop finishes exactly once afterwards.
-    assert(count_text(cli[..], "coverage::finish(") == 2);
+    assert(count_text(cli[..], "coverage::finish_report(") == 2);
     let loop_at = find(cli[..], "run_selected_targets(options");
     assert(loop_at >= 0);
-    assert(find(cli[loop_at..], "coverage::finish(") >= 0);
+    assert(find(cli[loop_at..], "coverage::finish_report(") >= 0);
     let scratch = selfhost_support::scratch(outer);
     let project = filesystem_support::project(scratch, "report");
     var arena: u8[>..] = [];
@@ -386,7 +387,7 @@ fn test_report_written_once(outer: goosetest::Test&) {
         }, arena, hits, files, targets);
     add_target(collector, "core", "core.goose");
     add_target(collector, "extra", "extra.goose");
-    let completion = coverage::finish(collector, 0);
+    let completion = coverage::finish_report(collector, 0);
     assert(completion.written);
     assert(completion.functions == 2);
     assert(collector.published);
@@ -400,7 +401,7 @@ fn test_report_written_once(outer: goosetest::Test&) {
     // A second finish returns the stored first completion, not zero counts, and publishes
     // nothing: with the document removed it must stay absent.
     assert(delete_file(str(project[..], "/coverage/goose.json")));
-    let repeated = coverage::finish(collector, 0);
+    let repeated = coverage::finish_report(collector, 0);
     assert(repeated.written);
     assert(repeated.status == 0);
     assert(repeated.functions == 2);
@@ -446,7 +447,7 @@ fn test_failed_write_retries(outer: goosetest::Test&) {
             profile: "debug",
         }, arena, hits, files, targets);
     add_target(collector, "core", "core.goose");
-    let blocked = coverage::finish(collector, 0);
+    let blocked = coverage::finish_report(collector, 0);
     assert(!blocked.written);
     assert(!collector.published);
     assert(blocked.functions == 1);
@@ -454,7 +455,7 @@ fn test_failed_write_retries(outer: goosetest::Test&) {
     assert(blocked.status == 0);
     assert(!file_exists(str(project[..], "/coverage/goose.json")));
     assert(delete_file(str(project[..], "/coverage")));
-    let retried = coverage::finish(collector, 0);
+    let retried = coverage::finish_report(collector, 0);
     assert(retried.written);
     assert(collector.published);
     assert(retried.functions == 1);
@@ -465,7 +466,7 @@ fn test_failed_write_retries(outer: goosetest::Test&) {
     assert(count_text(report[..], "\"name\":\"core\"") == 1);
     // The successful retry is the first publication, so a further finish is a no-op.
     assert(delete_file(str(project[..], "/coverage/goose.json")));
-    let repeated = coverage::finish(collector, 0);
+    let repeated = coverage::finish_report(collector, 0);
     assert(repeated.written);
     assert(repeated.covered == retried.covered);
     assert(!file_exists(str(project[..], "/coverage/goose.json")));

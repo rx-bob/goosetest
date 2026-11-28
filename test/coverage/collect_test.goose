@@ -220,11 +220,11 @@ fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
         };
         coverage::fill_paths(collector, absent, "tests");
         absent.compiler.append("/toolchain/bin/gcc-16");
-        assert(!coverage::collect(collector, absent, "", 0, limits));
+        assert(!coverage::collect(collector, absent, "", coverage::RunEnd.Completed, limits));
         assert(coverage::span_text(collector, collector.targets[0].error)
             == "gcov profile directory is missing");
         var plan = gcov_plan(collector, project[..]);
-        assert(!coverage::collect(collector, plan, "", 0, limits));
+        assert(!coverage::collect(collector, plan, "", coverage::RunEnd.Completed, limits));
         assert(coverage::span_text(collector, collector.targets[1].error)
             == "no gcov profile data was written");
         filesystem_support::write(
@@ -232,7 +232,7 @@ fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
             "goosetest_generated/coverage/default/debug/profiles/tests-run.gcda",
             "profile"
         );
-        assert(!coverage::collect(collector, plan, "", 0, limits));
+        assert(!coverage::collect(collector, plan, "", coverage::RunEnd.Completed, limits));
         assert(coverage::span_text(collector, collector.targets[2].error)
             == "generated C file is missing");
         assert(coverage::span_text(collector, collector.targets[2].compiler)

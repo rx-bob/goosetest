@@ -688,7 +688,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert(!(profile_dir / 'stale.profraw').exist?, 'flat stale profraw survived')
   FixtureSupport.assert(!(profile_dir / 'stale.profdata').exist?, 'flat stale profdata survived')
   FixtureSupport.assert((profile_dir / 'deep/old.profraw').exist?, 'nested profile deleted')
-  FixtureSupport.assert((profile_dir / 'deep/old.gcda').exist?, 'nested gcda deleted')
+  FixtureSupport.assert(!(profile_dir / 'deep/old.gcda').exist?, 'nested gcda survived')
   FixtureSupport.assert((extra_profile / 'keep.profraw').exist?, 'other target cleaned')
   stale_report = FixtureSupport.json_load(excluded_project / 'coverage/goose.json')
   stale_shared = stale_report['files'].find { |entry| entry['path'] == 'src/shared.goose' }
