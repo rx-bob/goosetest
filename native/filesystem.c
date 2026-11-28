@@ -7,13 +7,18 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 typedef struct { const uint8_t *data; int64_t len; } gt_fs_slice;
 enum { GT_FILE = 1, GT_DIRECTORY = 2, GT_LINK = 3, GT_OTHER = 4 };
 enum { GT_READ_LIMIT = 1000001, GT_INTERRUPTS = 16 };
+enum { GT_EXECUTABLE_LIMIT = 4096 };
 
 static int copy_path(gt_fs_slice source, char *out, size_t capacity, int child) {
     if (source.len <= 0) return EINVAL;
@@ -133,3 +138,31 @@ int32_t gt_fs_read(int32_t parent, gt_fs_slice path, gs_rref out, int64_t budget
 }
 
 int32_t gt_fs_missing(int32_t result) { return result == -ENOENT; }
+
+// Canonical absolute path of the running executable; the caller decides how to use the
+// directory, so this stays a pure read with no environment or working-directory input.
+static int executable_path(char *path, size_t capacity) {
+#if defined(__APPLE__)
+    uint32_t size = (uint32_t)capacity;
+    if (_NSGetExecutablePath(path, &size) != 0) return ENAMETOOLONG;
+#else
+    ssize_t count = readlink("/proc/self/exe", path, capacity - 1);
+    if (count < 0) return errno;
+    if ((size_t)count >= capacity - 1) return ENAMETOOLONG;
+    path[count] = 0;
+#endif
+    char resolved[GT_EXECUTABLE_LIMIT];
+    if (!realpath(path, resolved)) return errno;
+    size_t length = strlen(resolved);
+    if (length >= capacity) return ENAMETOOLONG;
+    memcpy(path, resolved, length + 1);
+    return 0;
+}
+
+int32_t gt_fs_executable_path(gs_rref out) {
+    char path[GT_EXECUTABLE_LIMIT];
+    int error = executable_path(path, sizeof path);
+    if (error) return -error;
+    gs_bld_append(out, path, (int64_t)strlen(path));
+    return 0;
+}
