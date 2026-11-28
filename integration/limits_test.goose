@@ -21,15 +21,15 @@ fn test_generation_limit_preserves_failure(outer: goosetest::Test&) {
         generation_support::with_audit() {
             audit =>
             generation_support::with_output(generation::Limits {
-                    max_files: 1,
+                    max_source_bytes: 1,
                     ..
                 }) {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 2);
                 assert(!output.complete);
-                assert(output.modules.len == 1);
-                assert(find(output.error[..], "max_files exceeded") >= 0);
+                assert(output.source.len <= 1);
+                assert(find(output.error[..], "max_source_bytes exceeded") >= 0);
                 assert(artifacts::publish(-1, output) == -1);
                 assert(manifest.cases.len == 2);
             }

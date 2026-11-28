@@ -74,8 +74,9 @@ fn verify_manifest(outer: goosetest::Test&, manifest: discovery::Manifest&) {
 fn verify_generation(outer: goosetest::Test&, manifest: discovery::Manifest&, audit: discovery::MirrorAudit&) {
     generation_support::with_output() {
         output =>
-        generation::generate(output, manifest, audit);
+        generation_support::generate(output, manifest, audit);
         outer.assert_eq(0, generation::status(output));
+        let source = output.source[..];
         const expected_imports: const u8[:][3] = [
             "import integration.pipeline_test;", "import test.formatter_test;", "import test.lexer_test;"
         ];
@@ -85,9 +86,8 @@ fn verify_generation(outer: goosetest::Test&, manifest: discovery::Manifest&, au
             "consumer_lexer_test::test_literal_preservation(t)"
         ];
         for index in 0..3 {
-            let wrapper = generation::module_source(output, output.modules[index]);
-            outer.assert_contains(expected_imports[index], wrapper);
-            outer.assert_contains(expected_calls[index], wrapper);
+            outer.assert_contains(expected_imports[index], source);
+            outer.assert_contains(expected_calls[index], source);
         }
     }
 }

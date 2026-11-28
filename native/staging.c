@@ -347,6 +347,8 @@ int32_t gt_stage_cache_prepare(gt_stage_slice project_slice, gt_stage_slice cach
     return error ? -error : 0;
 }
 
+// The generated runner is one source file, so the owned write bound is the generator's
+// max_source_bytes budget rather than the retired per-module cap.
 int32_t gt_stage_write(int32_t directory, gt_stage_slice name, gt_stage_slice source) {
     char path[PATH_MAX];
     int error = gt_stage_path(name, path, sizeof path, 1);

@@ -82,7 +82,7 @@ fn verify_entry(fd: i32, entry: const u8[:]) -> i32 {
 // Claim a bounded newline-delimited list before writes; interrupted claims remain recoverable.
 extern fn prepare(fd: i32, names: const u8[:]) -> i32 = "gt_stage_prepare";
 
-// Atomic compare/write, at most 65536 source bytes; name must have been prepared.
+// Atomic compare/write, at most 67108864 source bytes; name must have been prepared.
 extern fn write(fd: i32, name: const u8[:], data: const u8[:]) -> i32 = "gt_stage_write";
 
 // Prune only previously claimed files absent from the new list, then commit the list.

@@ -20,7 +20,6 @@ import src.discovery.selection;
 import src.execution.command;
 import src.execution.targets;
 import src.generation.model;
-import src.generation.runner;
 import src.platform.filesystem;
 import src.platform.staging;
 
@@ -524,12 +523,10 @@ fn executable_count(manifest: discovery::Manifest&, selected: selection::Options
 
 fn generation_preflight(manifest: discovery::Manifest&, audit: discovery::MirrorAudit&,
     options: arguments::Options&) -> bool {
-    var modules: generation::Module[>..] = [];
-    var paths: u8[>..] = [];
-    var sources: u8[>..] = [];
+    var source: u8[>..] = [];
     var errors: u8[>..] = [];
-    var output = generation::new_output(modules, paths, sources, errors);
-    generation::generate(output, manifest, audit, arguments::selection_options(options), options.fail_fast);
+    var output = generation::new_output(source, errors);
+    command::generate(options, output, manifest, audit);
     if generation::status(output) != 0 {
         write_stderr(str("ERROR: generation: ", output.error,
             "\nRun incomplete; no tests executed.\n"));

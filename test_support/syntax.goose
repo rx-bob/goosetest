@@ -21,6 +21,15 @@ fn parse(manifest: discovery::Manifest&, source: u8[:]) {
     discovery::finish_manifest(manifest);
 }
 
+// Multiple files enter one manifest before a single finalization pass.
+fn parse_path(manifest: discovery::Manifest&, path: u8[:], source: u8[:]) {
+    discovery::parse_file(manifest, path, source, discovery::RootKind.Unit);
+}
+
+fn finish(manifest: discovery::Manifest&) {
+    discovery::finish_manifest(manifest);
+}
+
 fn expect_error(source: u8[:], issue: discovery::SyntaxIssue, line: i64 = 0) {
     with_manifest() {
         manifest =>

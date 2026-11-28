@@ -1,4 +1,4 @@
-// Deterministic bounded fanout dispatch; each file imports every directly called module.
+// One deterministic source file replaces every generated case and dispatch module.
 namespace generation;
 
 import std;
@@ -7,15 +7,19 @@ import src.discovery.manifest;
 import src.discovery.mirror;
 import src.discovery.paths;
 import src.discovery.selection;
+import src.generation.literals;
 import src.generation.model;
+import src.generation.suite_hooks;
 import src.generation.suites;
 import src.generation.validation;
 
+let SENTINEL = "// goosetest:ephemeral-v1\n";
+
 fn generate(output: Output&, manifest: discovery::Manifest&, audit: discovery::MirrorAudit&,
-    options: selection::Options = selection::Options {
+    spec: RootSpec, options: selection::Options = selection::Options {
     }, fail_fast: bool = false) {
     assert(!output.complete);
-    assert(output.modules.len == 0);
+    assert(output.source.len == 0);
     if discovery::manifest_status(manifest) != 0 || !discovery::mirror_valid(audit) || manifest.cases.len == 0 {
         fail(output, "", "generation requires a complete nonempty audited manifest");
         return;
@@ -29,27 +33,121 @@ fn generate(output: Output&, manifest: discovery::Manifest&, audit: discovery::M
         fail(output, "", "selection matched no cases");
         return;
     }
+    let effective_fail_fast = spec.fail_fast || fail_fast;
+    emit_preamble(output, manifest, spec);
+    if output.error.len > 0 {
+        return;
+    }
     emit_cases(output, manifest, options);
     if output.error.len > 0 {
         return;
     }
-    var count = manifest.cases.len;
-    var level: i64 = 0;
-    while count > 1 {
-        let next = (count + 31) / 32;
-        for group in 0..next {
-            emit_dispatch(output, manifest, level, group, count);
-        }
-        if output.error.len > 0 {
-            return;
-        }
-        count = next;
-        level += 1;
+    emit_suite_functions(output, manifest);
+    if output.error.len > 0 {
+        return;
     }
-    emit_runner(output, manifest, level, selected, fail_fast);
-    add_module(output, generated_module_path(manifest, "report.goose"), embed_file("report.goose.data"));
-    add_module(output, generated_module_path(manifest, "completion.goose"), embed_file("completion.goose.data"));
+    emit_completion(output);
+    if output.error.len > 0 {
+        return;
+    }
+    emit_runner(output, manifest, spec, selected, effective_fail_fast);
+    if output.error.len > 0 {
+        return;
+    }
+    emit_main(output, spec);
     output.complete = output.error.len == 0;
+}
+
+// Line one is the ephemeral sentinel; imports resolve from the project root like the old tree.
+fn emit_preamble(output: Output&, manifest: discovery::Manifest&, spec: RootSpec) {
+    var out: u8[>..] = [];
+    out.append(SENTINEL);
+    out.append("import os;\nimport std;\n\n");
+    emit_package_imports(out, spec);
+    if spec.setup.import_path.len > 0 {
+        format(out, "import ", spec.setup.import_path, ";\n");
+    }
+    if spec.teardown.import_path.len > 0 && spec.teardown.import_path != spec.setup.import_path {
+        format(out, "import ", spec.teardown.import_path, ";\n");
+    }
+    emit_test_imports(out, manifest);
+    out.push('\n');
+    append_source(output, out);
+}
+
+// goosetest is always declared, in lexical position, with or without an explicit source.
+fn emit_package_imports(out: u8[>..]&, spec: RootSpec) {
+    var order: i64[>..] = [];
+    for index in 0..spec.packages.len {
+        order.push(index);
+    }
+    sort(order) {
+        a,
+        b => package_less(spec.packages[a], spec.packages[b])
+    };
+    var emitted = false;
+    var previous: u8[>..] = [];
+    for index in order {
+        let entry = spec.packages[index];
+        if entry.name.len == 0 || entry.name == "goosetest" {
+            continue;
+        }
+        if previous.len > 0 && entry.name == previous {
+            continue;
+        }
+        if !emitted && discovery::bytewise_less("goosetest", entry.name) {
+            emit_goosetest_import(out, spec);
+            emitted = true;
+        }
+        format(out, "import ", entry.name, " from \"", literal(entry.source), "\";\n");
+        previous.clear();
+        previous.append(entry.name);
+    }
+    if !emitted {
+        emit_goosetest_import(out, spec);
+    }
+}
+
+fn package_less(left: PackageImport, right: PackageImport) -> bool {
+    if left.name == right.name {
+        return discovery::bytewise_less(left.source, right.source);
+    }
+    return discovery::bytewise_less(left.name, right.name);
+}
+
+fn emit_goosetest_import(out: u8[>..]&, spec: RootSpec) {
+    if spec.goosetest_source.len == 0 {
+        out.append("import goosetest;\n");
+        return;
+    }
+    format(out, "import goosetest from \"", literal(spec.goosetest_source), "\";\n");
+}
+
+// One import per distinct test module, ordered by the generated import path.
+fn emit_test_imports(out: u8[>..]&, manifest: discovery::Manifest&) {
+    var order: i64[>..] = [];
+    for index in 0..manifest.suites.len {
+        order.push(index);
+    }
+    sort(order) {
+        a,
+        b => discovery::bytewise_less(test_import(manifest, a), test_import(manifest, b))
+    };
+    var previous: u8[>..] = [];
+    for index in order {
+        let path = test_import(manifest, index);
+        if previous.len > 0 && path == previous {
+            continue;
+        }
+        format(out, "import ", path, ";\n");
+        previous.clear();
+        previous.append(path);
+    }
+}
+
+fn test_import(manifest: discovery::Manifest&, suite_index: i64) -> u8[>..] {
+    let suite = manifest.suites[suite_index];
+    return import_path(discovery::manifest_text(manifest, suite.path));
 }
 
 // Each suite range is scanned once for executability and once for emission.
@@ -72,55 +170,30 @@ fn emit_cases(output: Output&, manifest: discovery::Manifest&, options: selectio
     }
 }
 
-fn child_module(level: i64, index: i64) -> u8[>..] {
-    if level == 0 {
-        return str("case_", index);
-    }
-    return str("dispatch_", level - 1, "_", index);
+fn emit_completion(output: Output&) {
+    var out: u8[>..] = [];
+    out.append("// Completion evidence is written only after generated execution and reporting return.\n");
+    out.append("fn gt_finish_completion(status: i32, completion_path: const u8[:]) -> i32 {\n");
+    out.append("    if arg_count() == 2 {\n");
+    out.append("        var flag: u8[>..] = [];\n        arg(1, flag);\n");
+    out.append("        if flag == \"--goosetest-completion\" {\n");
+    out.append("            if !write_file(completion_path, str(status, \"\\n\")) {\n");
+    out.append("                write_stderr(\"ERROR: cannot write completion record; run incomplete.\\n\");\n");
+    out.append("                return 2;\n");
+    out.append("            }\n        }\n    }\n    return status;\n}\n\n");
+    append_source(output, out);
 }
 
-fn emit_dispatch(output: Output&, manifest: discovery::Manifest&, level: i64, group: i64, count: i64) {
+fn emit_runner(output: Output&, manifest: discovery::Manifest&, spec: RootSpec, selected: i64,
+    fail_fast: bool) {
     var out: u8[>..] = [];
-    let name = str("dispatch_", level, "_", group);
-    format(out, "// Generated bounded static dispatch.\nnamespace goosetest_generated_",
-        name, ";\n\nimport goosetest;\n");
-    let start = group * 32;
-    let end = min(start + 32, count);
-    var imports: i64[>..] = [];
-    for index in start..end {
-        imports.push(index);
-    }
-    sort(imports) {
-        a,
-        b => discovery::bytewise_less(child_module(level, a), child_module(level, b))
-    };
-    for index in imports {
-        format(out, "import ", generated_import_path(manifest, child_module(level, index)), ";\n");
-    }
-    out.append("\nfn run(t: goosetest::Test&) {\n");
-    for index in start..end {
-        format(out, "    goosetest_generated_", child_module(level, index), "::run(t);\n");
-    }
-    out.append("}\n");
-    add_module(output, generated_module_path(manifest, str(name, ".goose")), out);
-}
-
-fn emit_runner(output: Output&, manifest: discovery::Manifest&, level: i64, selected: i64, fail_fast: bool) {
-    var out: u8[>..] = [];
-    let child = child_module(level, 0);
-    out.append("// Generated entry behind the authored package root.\n");
-    out.append("namespace goosetest_generated;\n\nimport goosetest;\n");
-    if level > 0 {
-        format(out, "import ", generated_import_path(manifest, "completion"), ";\n");
-    }
-    format(out, "import ", generated_import_path(manifest, child), ";\n");
-    if level == 0 {
-        format(out, "import ", generated_import_path(manifest, "completion"), ";\n");
-    }
-    format(out, "import ", generated_import_path(manifest, "report"), ";\n\n");
-    out.append("fn run_all() -> i32 {\n    var cases: goosetest::CaseResult[>..] = [];\n");
-    out.append("    var failures: goosetest::Failure[>..] = [];\n    var diagnostics: u8[>..] = [];\n");
-    out.append("    var metadata: u8[>..] = [];\n    let limits = goosetest::Limits {\n");
+    out.append("// One result arena per run; cases execute in manifest order.\n");
+    out.append("fn gt_run_all() -> i32 {\n");
+    out.append("    var cases: goosetest::CaseResult[>..] = [];\n");
+    out.append("    var failures: goosetest::Failure[>..] = [];\n");
+    out.append("    var diagnostics: u8[>..] = [];\n");
+    out.append("    var metadata: u8[>..] = [];\n");
+    out.append("    let limits = goosetest::Limits {\n");
     format(out, "        cases: ", manifest.cases.len, ",\n        metadata_bytes: ",
         metadata_size(manifest, fail_fast), ",\n        ..\n    };\n");
     out.append("    var results = goosetest::new_results(cases, failures, diagnostics, metadata, limits);\n");
@@ -128,11 +201,34 @@ fn emit_runner(output: Output&, manifest: discovery::Manifest&, level: i64, sele
         out.append("    results.fail_fast = true;\n");
     }
     out.append("    var t = goosetest::Test {\n        results: results,\n        ..\n    };\n");
-    format(out, "    goosetest_generated_", child, "::run(t);\n");
-    format(out, "    goosetest_generated_report::report(results, ", selected, ");\n");
-    format(out, "    return goosetest_generated_completion::finish(goosetest::run_status(results), \"",
-        completion_path(manifest), "\");\n}\n");
-    add_module(output, generated_module_path(manifest, "runner.goose"), out);
+    for index in 0..manifest.cases.len {
+        format(out, "    gt_case_", index, "(t);\n");
+    }
+    format(out, "    reporting::report(results, ", selected, ");\n");
+    format(out, "    return gt_finish_completion(goosetest::run_status(results), \"",
+        literal(spec.completion_path), "\");\n");
+    out.append("}\n\n");
+    append_source(output, out);
+}
+
+// The configured hooks wrap the whole run; a failed setup still reaches teardown.
+fn emit_main(output: Output&, spec: RootSpec) {
+    var out: u8[>..] = [];
+    out.append("fn main() {\n");
+    if spec.setup.import_path.len > 0 {
+        format(out, "    if !", spec.setup.namespace_name, "::", spec.setup.fn_name, "() {\n");
+        if spec.teardown.import_path.len > 0 {
+            format(out, "        ", spec.teardown.namespace_name, "::", spec.teardown.fn_name, "();\n");
+        }
+        out.append("        exit(2);\n    }\n");
+    }
+    out.append("    let status = gt_run_all();\n");
+    if spec.teardown.import_path.len > 0 {
+        format(out, "    if !", spec.teardown.namespace_name, "::", spec.teardown.fn_name, "() {\n");
+        out.append("        exit(2);\n    }\n");
+    }
+    out.append("    exit(status);\n}\n");
+    append_source(output, out);
 }
 
 fn metadata_size(manifest: discovery::Manifest&, fail_fast: bool = false) -> i64 {
