@@ -174,28 +174,55 @@ fn test_map_target_status(outer: goosetest::Test&) {
     check_map(project, 130, coverage::TargetStatus.Incomplete);
 }
 
+fn gcov_plan(collector: coverage::Collector&, project: const u8[:]) -> coverage::TargetPlan {
+    var plan = coverage::TargetPlan {
+        target: "default",
+        ready: true,
+        backend: coverage::Backend.Gcov,
+    };
+    coverage::fill_paths(collector, plan, "tests");
+    plan.compiler.append("/opt/homebrew/bin/gcc-16");
+    coverage::make_coverage_dirs(collector, plan);
+    filesystem_support::directory(project, "goosetest_generated/coverage/default/debug/profiles");
+    return plan;
+}
+
 fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
-    with_collector("p") {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    let limits = process::Limits {
+        deadline_ms: 1000,
+        grace_ms: 0,
+    };
+    with_collector(project[..]) {
         collector =>
-        var plan = coverage::TargetPlan {
+        var absent = coverage::TargetPlan {
             target: "default",
             ready: true,
             backend: coverage::Backend.Gcov,
         };
-        coverage::fill_paths(collector, plan, "tests");
-        plan.compiler.append("/opt/homebrew/bin/gcc-16");
-        let limits = process::Limits {
-            deadline_ms: 1000,
-            grace_ms: 0,
-        };
-        assert(!coverage::collect(collector, plan, "", 0, limits));
-        assert(collector.failure);
-        assert(collector.targets.len == 1);
+        coverage::fill_paths(collector, absent, "tests");
+        absent.compiler.append("/opt/homebrew/bin/gcc-16");
+        assert(!coverage::collect(collector, absent, "", 0, limits));
         assert(coverage::span_text(collector, collector.targets[0].error)
+            == "gcov profile directory is missing");
+        var plan = gcov_plan(collector, project[..]);
+        assert(!coverage::collect(collector, plan, "", 0, limits));
+        assert(coverage::span_text(collector, collector.targets[1].error)
+            == "no gcov profile data was written");
+        filesystem_support::write(
+            project,
+            "goosetest_generated/coverage/default/debug/profiles/tests-run.gcda",
+            "profile"
+        );
+        assert(!coverage::collect(collector, plan, "", 0, limits));
+        assert(coverage::span_text(collector, collector.targets[2].error)
             == "gcov collection is not implemented");
-        assert(coverage::span_text(collector, collector.targets[0].compiler)
+        assert(coverage::span_text(collector, collector.targets[2].compiler)
             == "/opt/homebrew/bin/gcc-16");
-        assert(collector.targets[0].backend == coverage::Backend.Gcov);
-        assert(collector.targets[0].status == coverage::TargetStatus.Failed);
+        assert(collector.targets[2].backend == coverage::Backend.Gcov);
+        assert(collector.targets[2].status == coverage::TargetStatus.Failed);
+        assert(collector.failure);
+        assert(collector.targets.len == 3);
     }
 }

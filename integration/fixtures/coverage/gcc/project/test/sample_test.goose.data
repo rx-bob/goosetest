@@ -1,0 +1,6 @@
+namespace sample_test;
+import goosetest;
+import src.sample;
+fn test_called(t: goosetest::Test&) {
+    t.assert_eq(7, sample::called());
+}

@@ -270,7 +270,7 @@ fn test_test_environment(outer: goosetest::Test&) {
     }
 }
 
-fn test_gcov_environment(outer: goosetest::Test&) {
+fn test_gcov_test_environment(outer: goosetest::Test&) {
     with_collector("p", "debug") {
         collector =>
         var plan = coverage::TargetPlan {
@@ -289,7 +289,10 @@ fn test_gcov_environment(outer: goosetest::Test&) {
         var test_entries: const u8[:][>..] = [];
         var test_storage: u8[>..] = [];
         assert(coverage::test_environment(plan, test_entries, test_storage));
-        assert(test_entries.len == 0);
+        assert(test_entries.len == 2);
+        assert(test_entries[0]
+            == "GCOV_PREFIX=p/goosetest_generated/coverage/default/debug/profiles");
+        assert(test_entries[1] == "GCOV_PREFIX_STRIP=18");
         assert(coverage::collection_error(coverage::Backend.Gcov)
             == "gcov collection is not implemented");
         assert(coverage::collection_error(coverage::Backend.Llvm) == "");

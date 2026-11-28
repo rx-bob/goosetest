@@ -44,7 +44,15 @@ struct ProbeRun {
     signal: i32 = 0,
 }
 
-fn select(backend: Backend) -> Provider {
+// Optimized gcov data is approximate: inlining can merge bodies and under-report.
+fn accuracy_for(backend: Backend, profile: const u8[:]) -> Accuracy {
+    if backend == Backend.Gcov && profile == "optimized" {
+        return Accuracy.Approximate;
+    }
+    return Accuracy.Exact;
+}
+
+fn select(backend: Backend, profile: const u8[:] = "debug") -> Provider {
     match backend {
         Llvm => {
             return Provider {
@@ -62,9 +70,11 @@ fn select(backend: Backend) -> Provider {
             return Provider {
                 backend: Backend.Gcov,
                 env_name: "gcov",
-                accuracy: Accuracy.Exact,
+                accuracy: accuracy_for(Backend.Gcov, profile),
                 capabilities: Capabilities {
                     instruments: true,
+                    profiles: true,
+                    exports_json: true,
                 },
             };
         },
@@ -345,8 +355,13 @@ fn compiler_path(goose_path: const u8[:], project: const u8[:], scratch: const u
 
 fn version_text(compiler: const u8[:], project: const u8[:], scratch: const u8[:],
     limits: process::Limits, output: u8[>..]&) -> ProbeRun {
-    let capture = capture_path(scratch, "compiler-version.txt");
-    let argv: const u8[:][2] = [compiler, "--version"];
+    return tool_version(compiler, project, scratch, "compiler-version.txt", limits, output);
+}
+
+fn tool_version(tool: const u8[:], project: const u8[:], scratch: const u8[:],
+    capture_name: const u8[:], limits: process::Limits, output: u8[>..]&) -> ProbeRun {
+    let capture = capture_path(scratch, capture_name);
+    let argv: const u8[:][2] = [tool, "--version"];
     return run_capture(argv, project, capture, limits, output, 4096);
 }
 

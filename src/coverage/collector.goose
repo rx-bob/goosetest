@@ -5,6 +5,7 @@ import os;
 import std;
 
 import src.arguments;
+import src.coverage.gcov;
 import src.coverage.llvm;
 import src.coverage.merge;
 import src.coverage.model;
@@ -69,6 +70,9 @@ struct Collector {
     detection: Detection = Detection {
         ..
     },
+    gcov: GcovDetection = GcovDetection {
+        ..
+    },
     failure: bool = false,
     selection_warned: bool = false,
 }
@@ -82,8 +86,10 @@ struct TargetPlan {
     child_root: u8[..4096] = [],
     tool_root: u8[..4096] = [],
     tool_binary: u8[..4096] = [],
+    object_root: u8[..4096] = [],
     profdata_tool: u8[..4096] = [],
     cov_tool: u8[..4096] = [],
+    gcov_tool: u8[..4096] = [],
     backend: Backend = Backend.Unknown,
     error: const u8[:] = "",
     cancel_signal: i32 = 0,
@@ -173,6 +179,7 @@ fn add_failure(collector: Collector&, target: const u8[:], status: TargetStatus,
             profile: collector.config.profile,
             compiler: compiler,
             backend: backend,
+            accuracy: select(backend, collector.config.profile).accuracy,
             status: status,
             error: message,
             files: files,
@@ -233,6 +240,8 @@ fn fill_paths(collector: Collector&, plan: TargetPlan&, binary_path: const u8[:]
     append_project_prefix(prefix, collector.config.project);
     plan.tool_root.append(prefix[..]);
     plan.tool_root.append(plan.child_root[..]);
+    plan.object_root.append(prefix[..]);
+    plan.object_root.append("goosetest_generated");
     plan.tool_binary.append(prefix[..]);
     plan.tool_binary.append("goosetest_generated/");
     plan.tool_binary.append(binary_path);
@@ -268,9 +277,13 @@ fn clean_target(plan: TargetPlan&) -> bool {
     if !clean_profiles(str(plan.tool_root, "/profiles")) {
         return false;
     }
+    if !gcov_clean(str(plan.tool_root, "/profiles")) {
+        return false;
+    }
     return delete_old(plan, "export.json") && delete_old(plan, "merged.profdata")
         && delete_old(plan, "exit.c") && delete_old(plan, "compile.log")
-        && delete_old(plan, "toolchain.txt") && delete_old(plan, "compiler-version.txt");
+        && delete_old(plan, "toolchain.txt") && delete_old(plan, "compiler-version.txt")
+        && delete_old(plan, "gcov-version.txt");
 }
 
 fn ensure_detection(collector: Collector&, compiler: const u8[:], project: const u8[:],
@@ -306,6 +319,21 @@ fn select_provider(collector: Collector&, plan: TargetPlan&, options: arguments:
         return false;
     }
     plan.wrapper.append(wrapper[..]);
+    if selected.backend == Backend.Gcov {
+        if !gcov_resolve(plan.compiler[..], options.project, plan.tool_root[..], limits,
+            collector.gcov) {
+            plan.error = gcov_failure_text(collector.gcov.status);
+            plan.cancel_signal = collector.gcov.cancel_signal;
+            plan.selection = true;
+            return false;
+        }
+        plan.gcov_tool.append(collector.gcov.tool[..]);
+        if !make_dir(str(plan.tool_root, "/profiles")) {
+            plan.error = "cannot create the coverage profile directory";
+            return false;
+        }
+        return true;
+    }
     if selected.backend != Backend.Llvm {
         return true;
     }
@@ -379,7 +407,7 @@ fn test_environment(plan: TargetPlan, entries: const u8[:][>..]&, storage: u8[>.
     }
     let selected = select(plan.backend);
     if selected.backend == Backend.Gcov {
-        return true;
+        return gcov_test_environment(plan.tool_root[..], plan.object_root[..], entries, storage);
     }
     if !selected.capabilities.profiles {
         return false;

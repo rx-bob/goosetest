@@ -119,8 +119,10 @@ fn test_gnu_gcc_detection(outer: goosetest::Test&) {
     assert(selected.env_name == "gcov");
     assert(selected.accuracy == coverage::Accuracy.Exact);
     assert(selected.capabilities.instruments);
-    assert(!selected.capabilities.profiles);
-    assert(!selected.capabilities.exports_json);
+    assert(selected.capabilities.profiles);
+    assert(selected.capabilities.exports_json);
+    assert(coverage::select(coverage::Backend.Gcov, "optimized").accuracy
+        == coverage::Accuracy.Approximate);
     assert(coverage::collection_error(coverage::Backend.Gcov)
         == "gcov collection is not implemented");
 
@@ -288,6 +290,9 @@ fn test_detection_probed_once(outer: goosetest::Test&) {
     assert(write_file(counter, ""));
     let compiler = fake_compiler(scratch[..], "gcc-16",
         "gcc-16 (Homebrew GCC 16.2.0) 16.2.0", counter[..]);
+    let gcov = str(scratch, "/gcov-16");
+    executable(gcov[..], str("#!/bin/sh\nprintf 'gcov-version\\n' >> \"", counter,
+        "\"\nprintf 'gcov (Homebrew GCC 16.2.0) 16.2.0\\n'\n"));
     let goose = fake_goose(scratch[..], compiler[..], counter[..]);
     var arena: u8[>..] = [];
     var hits: coverage::HitRecord[>..] = [];
@@ -312,7 +317,7 @@ fn test_detection_probed_once(outer: goosetest::Test&) {
     assert(second.compiler[..] == compiler[..]);
     var probes: u8[>..] = [];
     assert(read_file(counter, probes));
-    assert(probes == "toolchain\nversion\n");
+    assert(probes == "toolchain\nversion\ngcov-version\n");
     assert(!file_exists(str(path,
         "/goosetest_generated/coverage/second/debug/toolchain.txt")));
     assert(!file_exists(str(path,

@@ -1,0 +1,8 @@
+namespace sample;
+fn called() -> i64 {
+    return 7;
+}
+
+fn uncalled() -> i64 {
+    return 9;
+}

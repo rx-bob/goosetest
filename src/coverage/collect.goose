@@ -5,6 +5,7 @@ import std;
 
 import src.coverage.collector;
 import src.coverage.compiled_files;
+import src.coverage.gcov;
 import src.coverage.llvm;
 import src.coverage.llvm_parse;
 import src.coverage.mapping;
@@ -179,7 +180,7 @@ fn map_target(collector: Collector&, plan: TargetPlan, process_status: i32,
     } else {
         TargetStatus.Incomplete
     };
-    let selected = select(plan.backend);
+    let selected = select(plan.backend, collector.config.profile);
     add_result(collector, ProviderResult {
             target: target_key(plan.target),
             profile: collector.config.profile,
@@ -204,10 +205,32 @@ fn collectable(collector: Collector&, plan: TargetPlan, process_status: i32) -> 
         collection_error(plan.backend));
 }
 
+// gcov places .gcda files through GCOV_PREFIX; parsing them is E4.S3, so the
+// bounded scan runs now and the target keeps an explicit provider error.
+fn collect_gcov(collector: Collector&, plan: TargetPlan, process_status: i32) -> bool {
+    var storage: u8[>..] = [];
+    var files: const u8[:][>..] = [];
+    let scanned = gcov_scan(str(plan.tool_root, "/profiles"), storage, files);
+    if scanned != GcovScanError.None {
+        return fail_target(collector, plan, plan.target, process_status, gcov_scan_text(scanned));
+    }
+    if files.len == 0 {
+        return fail_target(collector, plan, plan.target, process_status,
+            "no gcov profile data was written");
+    }
+    return fail_target(collector, plan, plan.target, process_status,
+        collection_error(Backend.Gcov));
+}
+
 fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
     process_status: i32, limits: process::Limits) -> bool {
-    if !collectable(collector, plan, process_status)
-        || !provider_profiles(collector, plan, process_status, limits) {
+    if !collectable(collector, plan, process_status) {
+        return false;
+    }
+    if plan.backend == Backend.Gcov {
+        return collect_gcov(collector, plan, process_status);
+    }
+    if !provider_profiles(collector, plan, process_status, limits) {
         return false;
     }
     var compiled_paths, source_names, names: u8[>..] = [], [], [];
