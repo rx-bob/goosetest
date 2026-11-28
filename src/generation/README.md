@@ -1,121 +1,106 @@
-# Static suite generation (E3.S1)
+# Single-file runner generation
 
-`generation::generate(output, manifest, audit)` consumes a completed nonempty
-manifest and successful mirror audit. It stages deterministic module paths and
-source bytes in caller-owned arrays. It does not write files, run a compiler,
-rewrite roots, copy package declarations, or inspect production entry points.
-Only `generation::status(output) == 0` permits a caller to materialize the result.
-Errors retain a useful source/output path and the first cause; partial output is
-never executable input. Artifact ownership and transactional replacement follow
-in E3.S4, while execution CLI wiring follows in E3.S3.
+`generation::generate(output, manifest, audit, spec, options, fail_fast)` consumes
+a completed nonempty manifest, the successful mirror audit, a `RootSpec`, the
+shared selection options, and the CLI `--fail-fast` flag. It appends one
+deterministic Goose source to a caller-owned buffer. It does not write files, run a
+compiler, inspect production entries, or copy package declarations from any
+authored root.
 
-## Authored root and generated modules
+Only `generation::status(output) == 0` permits a caller to stage the result. A
+failed generation leaves `output.complete` false and reports the first cause with a
+useful source path; partial output is never executable input. Staging and cleanup
+of the project directory belong to the CLI; see
+[ephemeral staging](ARTIFACTS.md).
 
-A consumer checks in a stable root such as:
+## Zero-root inputs
 
-```goose
-// Authored package declarations remain relative to this file.
-import goosetest from "../goosetest";
+`RootSpec` carries everything an authored root module used to declare:
 
-import goosetest_generated.runner;
+| Field | Meaning |
+| --- | --- |
+| `packages` | `PackageImport { name, source }` declarations, already merged from `main.goose` and `goosetest.json`. |
+| `goosetest_source` | Explicit source for the `goosetest` package, or empty for a bare `import goosetest;`. |
+| `setup`, `teardown` | `EntryHook { import_path, namespace_name, fn_name }`, or an empty hook. |
+| `completion_path` | Out-of-tree completion record under the workspace cache. |
+| `fail_fast` | Seeds `results.fail_fast` in the generated runner. |
 
-fn main() {
-    exit(goosetest_generated::run_all());
-}
-```
+The generator always declares `goosetest`, inserts it in lexical position among
+the other package imports, and emits an explicit `from "<source>"` clause only when
+`goosetest_source` is set. It never infers packages from imports; discovery
+harvests them and the CLI merges `targets[].packages` over top-level `packages`
+over `main.goose`.
 
-The pinned compiler requires `main()` with `exit(status)`; it rejects the older
-plan example's `main() -> i32`. Declare any additional local/pinned packages in
-this same root. Its optional `goosetest_root.build` remains beside it with normal
-relative C/include paths. Generated code imports package/module names directly.
-No production root is parsed or reconstructed.
+## Emitted source
 
-Each discovered case gets `case_<index>.goose`, with a direct call enclosed by
-`goosetest::execute_case`. There are no function registries or escaping closures.
-The runtime recovery boundary remains in the static call ancestry, so a hard
-assertion stops its case and returns to dispatch. Original path, namespace,
-function, display bytes and declaration line populate `CaseIdentity`; the runtime
-copies them before execution. The generated report adapter delegates to the
-[shared console renderer](../reporting/README.md), passing the complete selected
-case count. It prints original declaration locations, stable IDs, display names,
-escaped phase diagnostics and reconciled totals, including cases not run.
+The preamble is fixed and deterministic:
 
-Dispatch modules have at most 32 children. Additional levels are emitted until a
-single entry remains. Imports are sorted lexically, while calls follow manifest
-path/declaration order. Each module directly imports everything it calls. One-case
-modules are deliberately simple: even the largest escaped label stays within the
-500-line file and 70-line function rules. The runner allocates result storage and
-sets case/metadata capacities from the validated manifest, while keeping finite
-runtime failure/diagnostic defaults. An incomplete runtime stops further case
-bodies and returns status 2.
+1. Line 1 is the sentinel `// goosetest:ephemeral-v1` (the staging ownership
+   contract).
+2. `import os;` and `import std;`.
+3. Sorted `import <pkg> from "<source>";` declarations, including `goosetest`.
+4. The setup import, then the teardown import when it names a different module.
+5. Deduplicated, lexically sorted test module imports (`import test.foo_test;`).
 
-Fixture-free tests, display labels and per-case fixtures are supported. Fixture
-parameters select fresh construction and optional before_each/after_each hooks
-with separate recovery boundaries. See [lifecycle contracts](../runtime/LIFECYCLE.md).
-Suite hooks now wrap executable suites; setup failure produces explicit case
-skips and cleanup still runs. Disabled cases retain typechecked cold wrappers but
-only record skips at runtime. A declared but unused Fixture never runs for
-fixture-free tests.
+The same `Manifest` and `RootSpec` always produce byte-identical output, and two
+cases in one suite contribute a single module import.
+
+Each discovered case becomes one global helper, `fn gt_case_<idx>(t:
+goosetest::Test&)`, so generated C functions stay small for `clang -O2` and each
+frame stays bounded. There are no function registries or escaping closures. Each
+helper calls `<ns>::<fn>` through `goosetest::execute_case` or
+`goosetest::execute_fixture` and keeps the runtime recovery boundary in its static
+call ancestry, so a hard assertion stops its case and returns to the runner.
+Original path, namespace, function, display bytes, and declaration line populate
+`CaseIdentity` through small `gt_source_<idx>_path`, `_namespace`, `_function`,
+`_display`, and `_reason` accessors; the runtime copies them before execution.
+Fixture-using cases keep separate setup, body, and cleanup recovery phases, and a
+failed setup suppresses the body while cleanup is still attempted.
+
+Suite hooks are emitted inline as `gt_suite_<sidx>_before(t) -> bool` and
+`gt_suite_<sidx>_after(t)` with `gt_suite_<sidx>_path`/`_namespace` accessors.
+Setup failure produces explicit case skips and cleanup still runs. Disabled cases
+retain a typechecked cold wrapper behind `if false` and only record skips at
+runtime; filtered cases take an unselected cold path and increment the filtered
+count. Suite readiness is computed from selected, non-disabled cases, so a suite
+with no executable cases runs no hooks. Fail-fast marks later selected executable
+cases as not run while preserving current-suite cleanup.
+
+`gt_run_all()` allocates the result arenas with the full manifest case count and a
+metadata capacity computed from emitted identities and hook/skip records, applies
+`fail_fast`, invokes each `gt_case_<idx>` in manifest order, calls
+`reporting::report(results, selected)`, and returns
+`gt_finish_completion(goosetest::run_status(results), "<completion path>")`.
+`gt_finish_completion` writes `<status>\n` to that path only when the process was
+invoked with exactly `--goosetest-completion`, and reports status 2 if the record
+cannot be written.
+
+`main()` calls the optional setup hook, runs `gt_run_all()`, calls the optional
+teardown hook, and calls `exit(status)`. A setup hook returning `false` invokes the
+teardown hook and exits 2; a teardown hook returning `false` exits 2.
 
 ## Bounds and source encoding
 
 | Bound | Value |
 | --- | ---: |
+| `max_source_bytes` | 67108864 bytes for the whole runner |
 | Namespace, function and import segment | 48 bytes |
 | Original test module path including extension | 100 bytes |
 | Display label or disabled reason | 1024 decoded bytes |
 | Encoded literal chunk | at most 64 source bytes |
-| Dispatch fanout | 32 |
-| Default output files | 70000 |
-| Default total emitted source | 67108864 bytes |
-| Default retained output paths | 4194304 bytes |
-| Per-module scratch ceiling | 65536 bytes |
 
-The three output budgets are injectable and nonnegative; exact limits succeed.
-Discovery's own suite/case/input limits apply independently. Identifier/path/metadata
-bounds make emitted style guarantees explicit; valid but longer source names
-receive an actionable generation error rather than truncated identifiers. The
-`goosetest_generated*` namespace prefix is reserved against test namespaces.
-Identifiers and import segments are validated separately from literal data.
+`max_source_bytes` is injectable and nonnegative; the exact limit succeeds and one
+byte more fails deterministically with no finished output. Discovery's own
+suite/case/input limits apply independently. Identifier, path, and metadata bounds
+make emitted style guarantees explicit; valid but longer source names receive an
+actionable generation error rather than truncated identifiers. Test namespaces
+prefixed with `gt_` are rejected because generated helpers own that prefix, and the
+retired `goosetest_generated` prefix stays reserved.
 
 The dedicated literal encoder escapes quotes, backslashes, controls and non-ASCII
 bytes. Short append statements reconstruct exact original bytes inside metadata
 helpers, including NUL and UTF-8. This keeps long encoded labels out of both
 120-column lines and long wrapper functions. Generation never runs a formatter.
-
-## Basic example and transitional driver
-
-`examples/basic/goosetest_root.goose` now uses generated orchestration. Its small
-checked-in `goosetest_generated/` snapshot keeps a clean checkout buildable:
-
-```sh
-goose build --debug examples/basic/goosetest_root.goose -o /tmp/goosetest-basic
-/tmp/goosetest-basic
-```
-
-The independent original runtime harness remains available through
-`examples/basic/bootstrap_root.goose`; its package regression keeps that oracle
-separate from generation tests.
-
-`test_support/oracles/generation_test.goose` is an independent generation driver
-for parent-owned fresh destinations. It performs the real
-filesystem/mirror/syntax pipeline, stages all modules successfully, and only then
-writes them. The destination must not already exist. It does not replace or clean
-arbitrary project directories. To inspect a fresh generation snapshot:
-
-```sh
-export GOOSE_HOME=/tmp/goosetest-generation-cache
-goose build --debug test_support/oracles/generation_test.goose -o /tmp/goosetest-generate
-work=$(mktemp -d)
-/tmp/goosetest-generate examples/basic "$work/goosetest_generated"
-goosefmt check --config .goosefmt.toml "$work/goosetest_generated"
-diff -ru examples/basic/goosetest_generated "$work/goosetest_generated"
-```
-
-Adding/changing test files requires regeneration, not edits to the root or a
-registration list. After reviewing changes, replace the entire known example
-snapshot with the fresh one; do not merge stale generated files. The CLI owns normal project
-replacement and locking; see [artifact contracts](ARTIFACTS.md).
 
 ## Verification
 
@@ -130,25 +115,23 @@ goosefmt check --config .goosefmt.toml src/generation test/generation \
 ```
 
 Expected: the generated unit suite and generation compile checks both exit 0.
-Ruby is the independent temporary parent/process launcher; it builds
-through unchanged authored roots in paths containing spaces and another cwd.
-It checks local native-package and root-sidecar paths, escaped and maximum-size
-labels, exact output determinism, unsupported inputs and exact/over budgets,
-original-source failure attribution, and 350 exact ordered case visits across two
-dispatch levels. Emitted source passes goosefmt and explicit file/function/column
-checks before compilation, without a formatting pass. Disposable consumers and
-compiler caches are cleaned even if an assertion fails.
+Ruby is the independent temporary parent/process launcher; it builds through
+zero-root fixtures in paths containing spaces and another cwd. It checks local
+native-package and `build` sidecar paths, escaped and maximum-size labels, exact
+output determinism, unsupported inputs and exact/over budgets, original-source
+failure attribution, and 350 exact ordered case visits inside one runner file.
+Emitted source passes goosefmt and explicit line/function/column checks before
+compilation, without a formatting pass. Disposable consumers and compiler caches
+are cleaned even if an assertion fails.
 
-E3.S3 adds generated `completion.goose`: when invoked with the reserved
-`--goosetest-completion` argument, it writes `goosetest_generated/completion`
-only after execution and reporting finish. The CLI validates this record against
-the child status to reject premature exits. Ordinary direct example invocation
-without that argument remains unchanged. See [CLI execution](../CLI.md).
-
+`examples/basic` is a zero-root consumer: it keeps no `goosetest_root.goose` and
+no checked-in generated tree, and runs through the same generate, compile, unlink,
+and execute loop as any other project. Its `goosetest` package resolves through the
+runtime resolver, or through an explicit declaration when the example is copied
+outside the repository. The independent `bootstrap_root.goose` harness and
+`test_support/bootstrap.goose` remain the original explicit runtime oracle.
 
 Selection options apply to stable IDs through the shared discovery selector.
 Generation still emits every case: excluded cases keep their normal call graph
 behind an unreachable branch and increment only the filtered count at runtime.
-Suite executability is computed from selected, non-disabled cases. Fail-fast
-preserves current-suite cleanup and records later executable cases as not run;
-selected count feeds the reporter. Empty selections are rejected explicitly.
+Empty selections are rejected before generation.

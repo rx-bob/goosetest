@@ -37,9 +37,9 @@ combines formatting and tokenization. The adapters expose the unchanged package
 implementation; they are not copies or rewrites of its algorithms.
 
 The disposable vendor package has an ordinary package entry module. Its original
-sibling imports keep their meaning within that package. The consumer's authored
-`goosetest_root.goose` explicitly declares both package locations and imports the
-generated runner. Tests import their own dependencies and accept
+sibling imports keep their meaning within that package. The consumer declares both
+package locations in `main.goose` (or in `goosetest.json` `packages`) and needs no
+authored root module. Tests import their own dependencies and accept
 `goosetest::Test&`. Assertion arguments are expected-first, and custom messages
 identify the behavior being compared. No native test-root sidecar is needed for
 this pure consumer.
@@ -57,8 +57,9 @@ its CLI entry is `src/goosefmt.goose`. Those files and commands remain unchanged
 by this example. A full migration would require deliberate changes there:
 
 1. Add a root CLI entry that imports implementation modules under `src/`. Keep
-   executable-only wiring outside the production mirror inventory, and add a
-   separate root `goosetest_root.goose` with explicit package declarations.
+   executable-only wiring outside the production mirror inventory, and declare the
+   test project's packages in `main.goose` or `goosetest.json` instead of an
+   authored root module.
 2. Decide the package root before changing imports. Existing bare imports such
    as `import lexer;` work with the current source-root layout. Preserve that
    package boundary or update project imports consistently to `src.*` when the

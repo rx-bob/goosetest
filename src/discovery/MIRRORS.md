@@ -21,9 +21,16 @@ production roots and do not claim source correspondence.
 Configured `exclude` entries name exact project-relative files or
 slash-terminated directory prefixes. Exclusion happens before opening a file or
 descending a directory; excluded content is not syntax-checked. There are no
-globs. Root entries, facades, native sources, `test_support/` and
-`goosetest_generated/` are outside discovery unless explicitly placed under a
-configured root.
+globs. Zero-root inputs, native sources, `test_support/`, and the ephemeral
+`.goosetest_runner.goose` file are outside discovery unless explicitly placed
+under a configured root.
+
+`main.goose` and `main.build` are read by
+[package harvesting](README.md#zero-root-package-harvesting), not by the mirror
+audit or the syntax scanner. The ephemeral runner and its `.build` sibling are
+written after validation completes and removed before execution, so they never
+enter an inventory or a correspondence count. The coverage compiled-file inventory
+excludes the runner explicitly, because the compiler did see it.
 
 Integration suites need no source counterpart and may import multiple production
 modules. In legacy roots, non-test `.goose` files under `test/` or
@@ -68,7 +75,8 @@ independent unbounded collection is introduced. Construct fresh contexts per run
 ## Verification
 
 Mirror unit cases and cross-module discovery cases run through generated discovery.
-The self-host root supplies owned scratch directories. From the repository root:
+The self-host `setup` hook supplies owned scratch directories. From the repository
+root:
 
 ```sh
 goose build --debug main.goose -o /tmp/goosetest

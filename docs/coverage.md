@@ -33,12 +33,16 @@ including set-but-empty, is a usage error with status 2 before a build. Without
 it, `generated_at` is the wall clock, so two runs differ only in that field.
 
 Instrumented builds use a distinct compiler cache partition:
-`goosetest_generated/cache/<target-or-default>/<profile>-coverage`. Toggling
+`<workspace>/goose_home/<target-or-default>/<profile>-coverage`. Toggling
 coverage therefore rebuilds rather than reusing uninstrumented objects. Coverage
 artifacts stay under
-`goosetest_generated/coverage/<target-or-default>/<profile>/`. The report path is
+`<workspace>/coverage/<target-or-default>/<profile>/`, where `<workspace>` is
+`<base>/<sha256(realpath(project))>/` under `$XDG_CACHE_HOME/goosetest`,
+`$GOOSETEST_CACHE`, or `--cache-root`. The report path is
 independent of those artifacts, and `/coverage/` at any project depth is
-git-ignored.
+git-ignored. The generated `.goosetest_runner.goose` is excluded from the
+compiled-file denominator, and generated `gt_*` helper symbols are filtered from
+the mapping, so only authored code is counted.
 
 ## Providers and accuracy
 

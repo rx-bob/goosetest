@@ -33,22 +33,25 @@ the example's output above.
   `test_*(t: goosetest::Test&)` functions and direct imports.
 - `integration/arithmetic_test.goose` spans addition and subtraction, with a fresh
   `Fixture` and `before_each`/`after_each` hooks for every case.
-- `goosetest_generated/` contains a checked-in deterministic generation snapshot.
-  It owns result storage and calls every discovered case through the runtime.
 - `bootstrap_root.goose` and `test_support/bootstrap.goose` retain the independent
   explicit harness used by the original package regression.
-- `goosetest_root.goose` declares the package and propagates aggregate status
-  through `exit(...)`.
+- There is no authored root module and no checked-in generated tree. The CLI
+  generates `.goosetest_runner.goose` for the build, unlinks it, and runs the
+  binary from the out-of-tree workspace cache.
 
-The root's `import goosetest from "../..";` resolves relative to that file, not
-the shell's working directory. In a separate project beside a goosetest checkout,
-change the source to `"../goosetest"`. Subordinate files keep `import goosetest;`.
-Do not copy the runtime into your application or reconstruct its package modules.
+`bootstrap_root.goose` declares `import goosetest from "../..";`, which resolves
+relative to that file, not the shell's working directory. In a separate project
+beside a goosetest checkout, use `"../goosetest"`; subordinate files keep
+`import goosetest;`. `goosetest test` needs no such declaration at all: it resolves
+the runtime package from the project, `GOOSETEST_RUNTIME`, an installed
+`<prefix>/share/goosetest`, or the checkout that contains the CLI. Do not copy the
+runtime into your application or reconstruct its package modules.
 
-The generated snapshot keeps this example buildable from a clean checkout.
-The CLI command above regenerates from the complete audited manifest after adding or changing tests;
-no root or registration list edit is needed. See the
-[CLI instructions](../../src/CLI.md) for automatic regeneration and execution.
+Adding or changing tests needs no root or registration-list edit: the CLI
+regenerates from the complete audited manifest on every run. See the
+[CLI instructions](../../src/CLI.md) for execution, `--keep-generated`, and the
+cache layout.
+
 Per-case fixtures and before_each/after_each hooks are supported alongside
 fixture-free tests; see [lifecycle contracts](../../src/runtime/LIFECYCLE.md).
 Suite hooks and compiler-checked disabled cases are supported.
@@ -92,6 +95,6 @@ goose build --debug main.goose -o /tmp/goosetest
 /tmp/goosetest test --project examples/basic
 ```
 
-The snapshot includes `.owner` and `.manifest` ownership metadata. Repeated runs
-preserve unchanged generated source timestamps, prune obsolete listed modules,
-and rebuild the executable. The authored root remains unchanged.
+Repeated runs reuse the out-of-tree compiler cache and rebuild the executable.
+Generated source exists only for the duration of `goose build`, so the checkout
+stays clean and no ownership metadata is stored in the project.
