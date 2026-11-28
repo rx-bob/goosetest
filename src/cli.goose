@@ -19,7 +19,6 @@ import src.discovery.paths;
 import src.discovery.selection;
 import src.execution.command;
 import src.execution.targets;
-import src.generation.model;
 import src.platform.filesystem;
 import src.platform.staging;
 
@@ -27,13 +26,13 @@ struct TargetExecution {
     selected: i64[:],
     match_counts: i64[:],
     executable_counts: i64[:],
+    workspace: const u8[:],
     fd: i32,
 }
 
 struct RenderInput {
     target_index: i64,
     target: command::Target,
-    fd: i32,
 }
 
 fn run(options: arguments::Options&) -> i32 {
@@ -141,7 +140,7 @@ fn run_selected(
     var match_counts: i64[>..] = [];
     var executable_counts: i64[>..] = [];
     for target_index in selected {
-        let target = selected_target(configuration, target_index);
+        let target = selected_target(configuration, target_index, "");
         var executable: i64 = 0;
         let count = preflight_target(options, inventory, configuration, target_index, target, executable);
         if count < 0 {
@@ -163,11 +162,10 @@ fn run_selected(
     }
     var status: i32 = 0;
     for target_index in selected {
-        let target = selected_target(configuration, target_index);
+        let target = selected_target(configuration, target_index, "");
         let result = render_report_target(options, inventory, RenderInput {
                 target_index: target_index,
-                target: target,
-                fd: -1
+                target: target
             });
         if result.status == 2 {
             return 2;
@@ -183,18 +181,13 @@ fn execute_targets(
     options: arguments::Options&, configuration: config::Configuration&, inventory: discovery::Inventory&,
     selected: i64[:], match_counts: i64[:], executable_counts: i64[:]
 ) -> i32 {
-    let fd = create_execution_lock(options, configuration, selected, match_counts);
+    var workspace: u8[>..] = [];
+    let fd = create_execution_lock(options, configuration, selected, match_counts, workspace);
     if fd < 0 {
         // Another run owns the lock and therefore its report: abort without replacing it.
         if !staging::contended(fd) {
             abandon_run(options, configuration.configured);
         }
-        return 2;
-    }
-    if !validate_selected_entries(configuration, selected, match_counts, fd) {
-        filesystem::close_project(fd);
-        abandon_run(options, configuration.configured);
-        incomplete();
         return 2;
     }
     var results: targets::Result[>..] = [];
@@ -203,6 +196,7 @@ fn execute_targets(
         selected: selected,
         match_counts: match_counts,
         executable_counts: executable_counts,
+        workspace: workspace[..],
         fd: fd,
     };
     var coverage_arena: u8[>..] = [];
@@ -264,7 +258,7 @@ fn record_missing_targets(configuration: config::Configuration&, selected: i64[:
         if state != targets::State.Incomplete && state != targets::State.Cancelled {
             continue;
         }
-        let target = selected_target(configuration, target_index);
+        let target = selected_target(configuration, target_index, "");
         let label = target_label(target);
         if coverage::has_target(collector, label) {
             continue;
@@ -311,8 +305,10 @@ fn abandon_run(options: arguments::Options&, configured: bool) {
     coverage::finish_report(collector, 2, false, "run ended before any target executed");
 }
 
+// One out-of-tree workspace lock covers every selected target, so consecutive targets safely
+// reuse the same ephemeral root pair while the cache directory is created exactly once.
 fn create_execution_lock(options: arguments::Options&, configuration: config::Configuration&,
-    selected: i64[:], match_counts: i64[:]) -> i32 {
+    selected: i64[:], match_counts: i64[:], workspace: u8[>..]&) -> i32 {
     var first_target_index: i64 = -2;
     for target_index, offset in selected {
         if match_counts[offset] > 0 {
@@ -321,46 +317,19 @@ fn create_execution_lock(options: arguments::Options&, configuration: config::Co
         }
     }
     assert(first_target_index != -2);
-    let first_target = selected_target(configuration, first_target_index);
-    let fd = staging::create(options.project, first_target.entry);
+    let fd = staging::workspace(options.project, options.cache_root, workspace);
     if fd < 0 {
         if staging::contended(fd) {
             write_stderr(
                 "ERROR: another goosetest run holds the execution lock; this run is incomplete and leaves the active run's coverage report untouched.\n");
             return fd;
         }
-        write_stderr(str("ERROR: execution lock, entry validation, or generated artifacts for target ",
-            target_label(first_target),
-            ": native error ", -fd, "; run incomplete.\n"));
+        write_stderr(str("ERROR: workspace cache for project ", options.project, ": native error ",
+            -fd, "; check --cache-root, GOOSETEST_CACHE, XDG_CACHE_HOME and directory permissions. ",
+            "Run incomplete.\n"));
         return fd;
     }
     return fd;
-}
-
-fn validate_selected_entries(configuration: config::Configuration&, selected: i64[:], match_counts: i64[:],
-    fd: i32) -> bool {
-    var first_target_index: i64 = -2;
-    for target_index, offset in selected {
-        if match_counts[offset] > 0 {
-            first_target_index = target_index;
-            break;
-        }
-    }
-    assert(first_target_index != -2);
-    for target_index in selected {
-        let target = selected_target(configuration, target_index);
-        let valid = if target_index == first_target_index {
-            0
-        } else {
-            staging::verify_entry(fd, target.entry)
-        };
-        if valid != 0 {
-            write_stderr(str("ERROR: entry validation for target ", target_label(target),
-                ": native error ", -valid, "; no target was built.\n"));
-            return false;
-        }
-    }
-    return true;
 }
 
 fn run_selected_targets(options: arguments::Options&, configuration: config::Configuration&,
@@ -368,16 +337,15 @@ fn run_selected_targets(options: arguments::Options&, configuration: config::Con
     collector: coverage::Collector&) {
     for target_index, offset in execution.selected {
         if execution.match_counts[offset] == 0 {
-            let target = selected_target(configuration, target_index);
+            let target = selected_target(configuration, target_index, execution.workspace);
             write_stdout(str("TARGET ", target_label(target), ": selection excluded; no compiler call\n"));
             continue;
         }
-        let target = selected_target(configuration, target_index);
+        let target = selected_target(configuration, target_index, execution.workspace);
         write_stdout(cli_output::target_header(target_label(target), arguments::profile_name(options.profile)));
-        let result = render_target(options, inventory, RenderInput {
+        let result = render_target(options, inventory, configuration, RenderInput {
                 target_index: target_index,
-                target: target,
-                fd: execution.fd
+                target: target
             }, collector);
         let outcome = targets::from_execution(result.status, execution.executable_counts[offset],
             result.continue_allowed);
@@ -392,7 +360,7 @@ fn print_target_summary(options: arguments::Options&, configuration: config::Con
     selected: i64[:], results: targets::Result[:], status: i32) {
     write_stdout(str("Target summary (profile ", arguments::profile_name(options.profile), "):\n"));
     for target_index, offset in selected {
-        let target = selected_target(configuration, target_index);
+        let target = selected_target(configuration, target_index, "");
         write_stdout(cli_output::target_summary(target_label(target), arguments::profile_name(options.profile),
             results[offset]));
     }
@@ -452,22 +420,22 @@ fn resolve_targets(options: arguments::Options&, configuration: config::Configur
     return true;
 }
 
-// Configured targets have no authored root: one deterministic ephemeral root is generated
-// per target and unlinked immediately after goose build. The path is fixed so GOOSE_HOME
-// incremental caches stay warm across runs.
-let CONFIGURED_ENTRY = ".goosetest_runner.goose";
-
-fn selected_target(configuration: config::Configuration&, target_index: i64) -> command::Target {
+// Configured and zero-root targets share one deterministic ephemeral root; the target's
+// workspace path and configured build sidecar are carried in command::Target.
+fn selected_target(configuration: config::Configuration&, target_index: i64,
+    workspace: const u8[:]) -> command::Target {
     if target_index < 0 {
         return command::Target {
             name: "",
-            entry: "goosetest_root.goose",
+            build: "",
+            workspace: workspace,
         };
     }
     let target = configuration.targets[target_index];
     return command::Target {
         name: config::text_value(configuration, target.name),
-        entry: CONFIGURED_ENTRY,
+        build: config::target_build(configuration, target),
+        workspace: workspace,
     };
 }
 
@@ -504,9 +472,15 @@ fn preflight_target(
     }
     let count = selection::count(manifest, arguments::selection_options(options));
     executable = executable_count(manifest, arguments::selection_options(options));
-    if options.command == arguments::Command.Test && count > 0 &&
-    !generation_preflight(manifest, audit, options) {
-        return -1;
+    if options.command == arguments::Command.Test && count > 0 {
+        if !valid_build_input(options, configuration, target_index) {
+            incomplete();
+            return -1;
+        }
+        if !command::preflight(options, configuration, target_index, target) {
+            incomplete();
+            return -1;
+        }
     }
     return count;
 }
@@ -521,23 +495,41 @@ fn executable_count(manifest: discovery::Manifest&, selected: selection::Options
     return count;
 }
 
-fn generation_preflight(manifest: discovery::Manifest&, audit: discovery::MirrorAudit&,
-    options: arguments::Options&) -> bool {
-    var source: u8[>..] = [];
-    var errors: u8[>..] = [];
-    var output = generation::new_output(source, errors);
-    command::generate(options, output, manifest, audit);
-    if generation::status(output) != 0 {
-        write_stderr(str("ERROR: generation: ", output.error,
-            "\nRun incomplete; no tests executed.\n"));
+// A configured build sidecar must be a regular project file before any project write, so a
+// missing or symlinked path fails the run with an untouched working tree.
+fn valid_build_input(options: arguments::Options&, configuration: config::Configuration&,
+    target_index: i64) -> bool {
+    if target_index < 0 {
+        return true;
+    }
+    let build = config::target_build(configuration, configuration.targets[target_index]);
+    if build.len == 0 {
+        return true;
+    }
+    let project = filesystem::open_project(options.project);
+    if project < 0 {
+        write_stderr(str("ERROR: project directory for target build ", build, ": native error ",
+            -project, "\n"));
+        return false;
+    }
+    let found = filesystem::kind(project, build);
+    let closed = filesystem::close_project(project);
+    if found != filesystem::FILE {
+        write_stderr(str("ERROR: target build ", build,
+            " must be a regular file inside the project.\n"));
+        return false;
+    }
+    if closed != 0 {
+        write_stderr(str("ERROR: project directory release for target build ", build,
+            ": native error ", -closed, "\n"));
         return false;
     }
     return true;
 }
 
 fn render_target(
-    options: arguments::Options&, inventory: discovery::Inventory&, input: RenderInput,
-    collector: coverage::Collector&
+    options: arguments::Options&, inventory: discovery::Inventory&,
+    configuration: config::Configuration&, input: RenderInput, collector: coverage::Collector&
 ) -> command::Result {
     var records: discovery::MirrorRecord[>..] = [];
     var audit = discovery::new_mirror_audit(records);
@@ -548,7 +540,8 @@ fn render_target(
     var manifest = discovery::new_manifest(suites, cases, text, error_path);
     discovery::set_target_name(manifest, input.target.name);
     discovery::inspect_project(audit, manifest, inventory, input.target_index);
-    return command::run_locked(options, manifest, audit, input.target, input.fd, collector);
+    return command::run_locked(options, manifest, audit, configuration, input.target_index,
+        input.target, collector);
 }
 
 fn render_report_target(

@@ -106,11 +106,6 @@ Dir.mktmpdir('goosetest-coverage-contract-') do |temporary|
   project = root / 'project'
   (project / 'src').mkpath
   (project / 'test').mkpath
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"../goosetest\";\n" \
-    "import goosetest_generated.runner;\n" \
-    "fn main() { exit(gt_run_all()); }\n"
-  )
   (project / 'src/sample.goose').write_text(
     "namespace sample;\nfn called() -> i64 { return 7; }\n" \
     "fn uncalled() -> i64 { return 9; }\n"
