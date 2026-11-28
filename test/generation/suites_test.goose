@@ -14,6 +14,7 @@ import test_support.syntax;
 fn test_rejections(outer: goosetest::Test&) {
     reject("namespace goosetest_generated; fn test_x(t: goosetest::Test&) {}");
     reject("namespace goosetest_generated_extra; fn test_x(t: goosetest::Test&) {}");
+    reject("namespace gt_generated; fn test_x(t: goosetest::Test&) {}");
     assert(!generation::identifier("x; injected"));
     assert(!generation::identifier("namespace"));
     assert(generation::identifier("test_valid"));
@@ -28,9 +29,9 @@ fn reject(source: u8[:]) {
             audit =>
             generation_support::with_output() {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 2);
-                assert(output.modules.len == 0);
+                assert(output.source.len == 0);
                 assert(output.error.len > 0);
             }
         }
@@ -43,6 +44,35 @@ fn test_label_limit(outer: goosetest::Test&) {
         label.push('a');
     }
     reject(str("namespace x;\n// @DisplayName(\"", label, "\")\nfn test_x(t: goosetest::Test&) {}"));
+}
+
+fn test_disabled_reason_limit(outer: goosetest::Test&) {
+    var reason: u8[>..] = [];
+    for index in 0..1025 {
+        reason.push('a');
+    }
+    reject(str("namespace x;\n// @Disabled(\"", reason, "\")\nfn test_x(t: goosetest::Test&) {}"));
+    var exact: u8[>..] = [];
+    for index in 0..1024 {
+        exact.push('a');
+    }
+    accept(str("namespace x;\n// @Disabled(\"", exact, "\")\nfn test_x(t: goosetest::Test&) {}"));
+}
+
+fn accept(source: u8[:]) {
+    syntax_support::with_manifest() {
+        manifest =>
+        syntax_support::parse(manifest, source);
+        assert(discovery::manifest_status(manifest) == 0);
+        generation_support::with_audit() {
+            audit =>
+            generation_support::with_output() {
+                output =>
+                generation_support::generate(output, manifest, audit);
+                assert(generation::status(output) == 0);
+            }
+        }
+    }
 }
 
 fn test_fixture_wrappers(outer: goosetest::Test&) {
@@ -62,10 +92,11 @@ fn test_plain(t: goosetest::Test&) {}
             audit =>
             generation_support::with_output() {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 0);
-                let fixture = generation::module_source(output, output.modules[0]);
-                let plain = generation::module_source(output, output.modules[1]);
+                let generated = output.source[..];
+                let fixture = generation_support::case_text(generated, 0);
+                let plain = generation_support::case_text(generated, 1);
                 assert(find(fixture, "goosetest::execute_fixture(t, identity)") >= 0);
                 assert(find(fixture, "sample::Fixture {\n            ..\n        }") >= 0);
                 assert(find(fixture, "goosetest::run_phase(t, goosetest::Phase.Setup)") >= 0);
@@ -94,9 +125,9 @@ fn test_fixture_without_hooks(outer: goosetest::Test&) {
             audit =>
             generation_support::with_output() {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 0);
-                let fixture = generation::module_source(output, output.modules[0]);
+                let fixture = generation_support::case_text(output.source[..], 0);
                 assert(find(fixture, "sample::Fixture") >= 0);
                 assert(find(fixture, "Phase.Body") >= 0);
                 assert(find(fixture, "Phase.Setup") < 0);
@@ -125,9 +156,9 @@ fn test_fixture_identifier_bounds(outer: goosetest::Test&) {
             audit =>
             generation_support::with_output() {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 0);
-                let generated = generation::module_source(output, output.modules[0]);
+                let generated = generation_support::case_text(output.source[..], 0);
                 var column: i64 = 0;
                 for byte in generated {
                     if byte == '\n' {
@@ -160,22 +191,24 @@ fn test_last(t: goosetest::Test&) {}
             audit =>
             generation_support::with_output() {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 0);
-                let first = generation::module_source(output, output.modules[0]);
-                let middle = generation::module_source(output, output.modules[1]);
-                let last = generation::module_source(output, output.modules[2]);
-                assert(find(first, "t.suite_ready = before_suite(t);") >= 0);
-                assert(find(first, "sample::before_all(t);") >= 0);
-                assert(find(first, "Phase.SuiteSetup") >= 0);
-                assert(find(first, "sample::after_all") < 0);
-                assert(find(middle, "before_suite") < 0);
-                assert(find(middle, "after_suite") < 0);
-                assert(find(middle, "run_selected(t);") >= 0);
-                assert(find(middle, "if !t.suite_active") < 0);
-                assert(find(last, "after_suite(t);") > find(last, "run_selected(t);"));
-                assert(find(last, "sample::after_all();") >= 0);
-                assert(find(last, "Phase.SuiteCleanup") >= 0);
+                let generated = output.source[..];
+                let hooks = generation_support::suite_text(generated, 0);
+                let first = generation_support::case_text(generated, 0);
+                let middle = generation_support::case_text(generated, 1);
+                let last = generation_support::case_text(generated, 2);
+                assert(find(first, "t.suite_ready = gt_suite_0_before(t);") >= 0);
+                assert(find(hooks, "fn gt_suite_0_before(t: goosetest::Test&) -> bool {") >= 0);
+                assert(find(hooks, "sample::before_all(t);") >= 0);
+                assert(find(hooks, "Phase.SuiteSetup") >= 0);
+                assert(find(hooks, "fn gt_suite_0_after(t: goosetest::Test&) {") >= 0);
+                assert(find(hooks, "sample::after_all();") >= 0);
+                assert(find(hooks, "Phase.SuiteCleanup") >= 0);
+                assert(find(middle, "gt_suite_0_before") < 0);
+                assert(find(middle, "gt_suite_0_after") < 0);
+                assert(find(middle, "gt_selected_1(t);") >= 0);
+                assert(find(last, "if t.suite_active {\n        gt_suite_0_after(t);") >= 0);
                 assert(find(last, "t.suite_active = false;") >= 0);
                 assert(find(last, "t.suite_ready = true;") >= 0);
                 assert(find(first, "suite setup failed") < find(first, "goosetest::execute_fixture"));

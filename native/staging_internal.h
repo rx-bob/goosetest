@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 typedef struct { const uint8_t *data; int64_t len; } gt_stage_slice;
-enum { GT_INTERRUPTS = 16, GT_SOURCE_LIMIT = 65536, GT_MANIFEST_LIMIT = 8388608,
+enum { GT_INTERRUPTS = 16, GT_SOURCE_LIMIT = 67108864, GT_MANIFEST_LIMIT = 8388608,
        GT_NAMES_LIMIT = 140004 };
 #define GT_MARKER "goosetest artifacts v1\n"
 #define GT_TARGET_MARKER "goosetest target artifacts v1\n"

@@ -9,7 +9,6 @@ import src.coverage.collect;
 import src.coverage.collector;
 import src.discovery.manifest;
 import src.discovery.mirror;
-import src.discovery.selection;
 import src.execution.build;
 import src.generation.artifacts;
 import src.generation.model;
@@ -59,16 +58,10 @@ fn record_cache_failure(collector: coverage::Collector&, plan: coverage::TargetP
 
 fn run_locked(options: arguments::Options&, manifest: discovery::Manifest&, audit: discovery::MirrorAudit&,
     target: Target, fd: i32, collector: coverage::Collector&) -> Result {
-    var modules: generation::Module[>..] = [];
-    var paths: u8[>..] = [];
-    var sources: u8[>..] = [];
+    var source: u8[>..] = [];
     var errors: u8[>..] = [];
-    var output = generation::new_output(modules, paths, sources, errors);
-    generation::generate(output, manifest, audit,
-        selection::Options {
-            filter: options.filter,
-            suite: options.suite
-        }, options.fail_fast);
+    var output = generation::new_output(source, errors);
+    generate(options, output, manifest, audit);
     if generation::status(output) != 0 {
         write_stderr(str("ERROR: generation: ", output.error, "\nRun incomplete; no tests executed.\n"));
         record_stage_failure(collector, target, "test generation failed");
@@ -78,6 +71,25 @@ fn run_locked(options: arguments::Options&, manifest: discovery::Manifest&, audi
         };
     }
     return materialize(options, output, fd, target, collector);
+}
+
+// The legacy root still owns setup and teardown until target hooks are configured, so the
+// generator only needs the completion record that the root's executable writes.
+fn generate(options: arguments::Options&, output: generation::Output&, manifest: discovery::Manifest&,
+    audit: discovery::MirrorAudit&) {
+    var packages: generation::PackageImport[>..] = [];
+    generation::generate(output, manifest, audit, generation::RootSpec {
+            packages: packages,
+            completion_path: completion_record_path(manifest),
+        }, arguments::selection_options(options), options.fail_fast);
+}
+
+fn completion_record_path(manifest: discovery::Manifest&) -> u8[>..] {
+    let target = discovery::manifest_text(manifest, manifest.target_name);
+    if target.len == 0 {
+        return "goosetest_generated/completion";
+    }
+    return str("goosetest_generated/", target, "/completion");
 }
 
 fn materialize(options: arguments::Options&, output: generation::Output&, fd: i32, target: Target,

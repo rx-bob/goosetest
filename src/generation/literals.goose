@@ -19,6 +19,15 @@ fn encoded_byte(byte: u8) -> u8[>..] {
     return result;
 }
 
+// Inline text stays a single ordinary literal; every byte outside the printable set is escaped.
+fn literal(value: u8[:]) -> u8[>..] {
+    var result: u8[>..] = [];
+    for byte in value {
+        result.append(encoded_byte(byte));
+    }
+    return result;
+}
+
 // Input bound guarantees at most 64 append lines, hence a function below 70 lines.
 fn emit_text(out: u8[>..]&, name: u8[:], value: u8[:]) {
     assert(value.len <= 1024);

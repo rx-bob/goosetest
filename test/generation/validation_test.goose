@@ -22,6 +22,17 @@ fn test_paths(outer: goosetest::Test&) {
     assert(!generation::identifier(name));
 }
 
+fn test_reserved_namespaces(outer: goosetest::Test&) {
+    assert(generation::reserved_namespace("gt_case_0"));
+    assert(generation::reserved_namespace("gt_"));
+    assert(generation::reserved_namespace("goosetest_generated"));
+    assert(generation::reserved_namespace("goosetest_generated_extra"));
+    assert(!generation::reserved_namespace("gt"));
+    assert(!generation::reserved_namespace("great_test"));
+    assert(!generation::reserved_namespace("goosetest"));
+    assert(!generation::reserved_namespace(""));
+}
+
 fn test_path_bounds(outer: goosetest::Test&) {
     var directory: u8[>..] = [];
     var base: u8[>..] = [];

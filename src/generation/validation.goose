@@ -12,8 +12,8 @@ fn validate(output: Output&, manifest: discovery::Manifest&) {
     for suite in manifest.suites {
         let path = discovery::manifest_text(manifest, suite.path);
         let name = discovery::manifest_text(manifest, suite.namespace_name);
-        if !identifier(name) || (name.len >= 19 && name[..19] == "goosetest_generated") {
-            fail(output, path, "invalid namespace: maximum 48 bytes; goosetest_generated* is reserved");
+        if !identifier(name) || reserved_namespace(name) {
+            fail(output, path, "invalid namespace: maximum 48 bytes; gt_* and goosetest_generated* are reserved");
         }
         if !valid_path(path, suite.kind, manifest.target_name.length > 0) {
             fail(output, path, "invalid or overlong test module path (maximum 100 bytes)");
@@ -37,6 +37,14 @@ fn validate(output: Output&, manifest: discovery::Manifest&) {
 
 fn identifier(value: u8[:]) -> bool {
     return value.len <= 48 && discovery::import_segment(value);
+}
+
+// Generated helpers own the global gt_ prefix; retired trees own goosetest_generated*.
+fn reserved_namespace(name: u8[:]) -> bool {
+    if name.len >= 3 && name[..3] == "gt_" {
+        return true;
+    }
+    return name.len >= 19 && name[..19] == "goosetest_generated";
 }
 
 fn valid_path(path: u8[:], kind: discovery::RootKind, configured: bool = false) -> bool {

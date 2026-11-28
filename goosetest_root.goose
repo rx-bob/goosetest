@@ -11,7 +11,7 @@ fn main() {
         selfhost_support::cleanup();
         exit(2);
     }
-    let status = goosetest_generated::run_all();
+    let status = gt_run_all();
     if !selfhost_support::cleanup() {
         exit(2);
     }

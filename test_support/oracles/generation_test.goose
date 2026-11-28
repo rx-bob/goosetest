@@ -50,12 +50,14 @@ fn main() {
 }
 
 fn emit(manifest: discovery::Manifest&, audit: discovery::MirrorAudit&, destination: u8[:]) -> i32 {
-    var modules: generation::Module[>..] = [];
-    var paths: u8[>..] = [];
-    var sources: u8[>..] = [];
+    var source: u8[>..] = [];
     var errors: u8[>..] = [];
-    var output = generation::new_output(modules, paths, sources, errors);
-    generation::generate(output, manifest, audit);
+    var output = generation::new_output(source, errors);
+    var packages: generation::PackageImport[>..] = [];
+    generation::generate(output, manifest, audit, generation::RootSpec {
+            packages: packages,
+            completion_path: "goosetest_generated/completion",
+        });
     if generation::status(output) != 0 {
         print(output.error);
         return 2;
@@ -63,10 +65,7 @@ fn emit(manifest: discovery::Manifest&, audit: discovery::MirrorAudit&, destinat
     assert(!is_dir(destination));
     assert(!file_exists(destination));
     assert(make_dir(destination));
-    for module in output.modules {
-        assert(write_file(str(destination, "/", generation::module_path(output, module)),
-            generation::module_source(output, module)));
-    }
-    print("generated ", output.modules.len, " modules for ", manifest.cases.len, " cases");
+    assert(write_file(str(destination, "/runner.goose"), output.source[..]));
+    print("generated runner.goose for ", manifest.cases.len, " cases");
     return 0;
 }

@@ -1,4 +1,4 @@
-// One bounded case module preserves direct calls and original-source metadata.
+// One bounded helper per case preserves direct calls and original-source metadata.
 namespace generation;
 
 import std;
@@ -12,29 +12,40 @@ import src.generation.validation;
 fn emit_case(output: Output&, manifest: discovery::Manifest&, index: i64, executable: bool, selected: bool) {
     let entry = manifest.cases[index];
     let suite = manifest.suites[entry.suite_index];
-    let path = discovery::manifest_text(manifest, suite.path);
-    let namespace_name = discovery::manifest_text(manifest, suite.namespace_name);
-    let function_name = discovery::manifest_text(manifest, entry.name);
     var out: u8[>..] = [];
-    format(out, "// Generated direct case wrapper; edit the original test source.\nnamespace goosetest_generated_case_",
-        index, ";\n\nimport goosetest;\nimport ", import_path(path), ";\n\n");
+    format(out, "// Generated case helper ", index, "; edit the original test source.\n");
     if has_suite_hooks(suite) {
         emit_suite_wrapper(out, manifest, index, executable);
-        out.append("fn run_selected(t: goosetest::Test&) {\n");
+        emit_case_body(out, manifest, index, selected);
     } else {
-        out.append("fn run(t: goosetest::Test&) {\n");
+        format(out, "fn gt_case_", index, "(t: goosetest::Test&) {\n");
+        emit_case_body(out, manifest, index, selected);
     }
+    emit_source_helpers(out, manifest, index);
+    append_source(output, out);
+}
+
+// Unselected and disabled cases keep the whole call path visible behind `if false`.
+fn emit_case_body(out: u8[>..]&, manifest: discovery::Manifest&, index: i64, selected: bool) {
+    let entry = manifest.cases[index];
+    let suite = manifest.suites[entry.suite_index];
+    let namespace_name = discovery::manifest_text(manifest, suite.namespace_name);
+    let function_name = discovery::manifest_text(manifest, entry.name);
     if !selected {
-        emit_filtered(out);
+        format(out, "    if false {\n        gt_unselected_", index, "(t);\n    }\n");
+        out.append("    goosetest::record_filtered(t.results);\n}\n\n");
+        format(out, "fn gt_unselected_", index, "(t: goosetest::Test&) {\n");
     }
     out.append("    if t.results.incomplete {\n        return;\n    }\n");
-    out.append("    let path = source_path();\n    let namespace_name = source_namespace();\n");
-    out.append("    let function_name = source_function();\n    let display_name = source_display();\n");
+    format(out, "    let path = gt_source_", index, "_path();\n");
+    format(out, "    let namespace_name = gt_source_", index, "_namespace();\n");
+    format(out, "    let function_name = gt_source_", index, "_function();\n");
+    format(out, "    let display_name = gt_source_", index, "_display();\n");
     out.append("    let identity = goosetest::CaseIdentity {\n        test_path: path,\n");
     out.append("        namespace_name: namespace_name,\n        function_name: function_name,\n");
     format(out, "        display_name: display_name,\n        declaration_line: ", entry.location.line, ",\n    };\n");
     if entry.disabled {
-        emit_disabled_skip(out);
+        emit_disabled_skip(out, index);
     } else if has_suite_hooks(suite) {
         out.append("    if !t.suite_ready {\n");
         out.append("        goosetest::skip_case(t.results, identity, \"suite setup failed\");\n");
@@ -46,25 +57,9 @@ fn emit_case(output: Output&, manifest: discovery::Manifest&, index: i64, execut
     if entry.uses_fixture {
         emit_fixture(out, namespace_name, function_name, suite);
     } else {
-        format(out, "    goosetest::execute_case(t, identity) {\n        ",
-            namespace_name, "::", function_name, "(t);\n    }\n}\n\n");
+        format(out, "    goosetest::execute_case(t, identity) {\n        ", namespace_name, "::",
+            function_name, "(t);\n    }\n}\n\n");
     }
-    emit_suite_helpers(out, manifest, index);
-    emit_text(out, "source_path", source_identity_path(manifest, path));
-    emit_text(out, "source_namespace", namespace_name);
-    emit_text(out, "source_function", function_name);
-    emit_text(out, "source_display", discovery::manifest_text(manifest, entry.display_name));
-    if entry.disabled {
-        emit_text(out, "source_reason", discovery::manifest_text(manifest, entry.disabled_reason));
-    }
-    add_module(output, generated_module_path(manifest, str("case_", index, ".goose")), out);
-}
-
-// Preserve the whole unselected call path, but retain no executed/skipped record.
-fn emit_filtered(out: u8[>..]&) {
-    out.append("    if false {\n        run_unselected(t);\n    }\n");
-    out.append("    goosetest::record_filtered(t.results);\n}\n\n");
-    out.append("fn run_unselected(t: goosetest::Test&) {\n");
 }
 
 fn emit_fail_fast(out: u8[>..]&) {
@@ -74,10 +69,11 @@ fn emit_fail_fast(out: u8[>..]&) {
 }
 
 // The pinned compiler specializes calls in `if false` before dead-code elimination.
-fn emit_disabled_skip(out: u8[>..]&) {
-    out.append("    if false {\n        run_disabled(t, identity);\n    }\n");
-    out.append("    let reason = source_reason();\n    goosetest::skip_case(t.results, identity, reason);\n}\n\n");
-    out.append("fn run_disabled(t: goosetest::Test&, identity: goosetest::CaseIdentity) {\n");
+fn emit_disabled_skip(out: u8[>..]&, index: i64) {
+    format(out, "    if false {\n        gt_disabled_", index, "(t, identity);\n    }\n");
+    format(out, "    let reason = gt_source_", index, "_reason();\n");
+    out.append("    goosetest::skip_case(t.results, identity, reason);\n}\n\n");
+    format(out, "fn gt_disabled_", index, "(t: goosetest::Test&, identity: goosetest::CaseIdentity) {\n");
 }
 
 fn emit_fixture(out: u8[>..]&, namespace_name: u8[:], function_name: u8[:], suite: discovery::Suite) {
@@ -108,4 +104,20 @@ fn emit_each_hook(out: u8[>..]&, namespace_name: u8[:], name: u8[:], phase: u8[:
         out.append("t, ");
     }
     out.append("fixture);\n        }\n");
+}
+
+fn emit_source_helpers(out: u8[>..]&, manifest: discovery::Manifest&, index: i64) {
+    let entry = manifest.cases[index];
+    let suite = manifest.suites[entry.suite_index];
+    let path = discovery::manifest_text(manifest, suite.path);
+    emit_text(out, str("gt_source_", index, "_path"), source_identity_path(manifest, path));
+    emit_text(out, str("gt_source_", index, "_namespace"), discovery::manifest_text(manifest,
+        suite.namespace_name));
+    emit_text(out, str("gt_source_", index, "_function"), discovery::manifest_text(manifest, entry.name));
+    emit_text(out, str("gt_source_", index, "_display"), discovery::manifest_text(manifest,
+        entry.display_name));
+    if entry.disabled {
+        emit_text(out, str("gt_source_", index, "_reason"), discovery::manifest_text(manifest,
+            entry.disabled_reason));
+    }
 }

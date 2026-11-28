@@ -32,21 +32,22 @@ fn test_plain(t: goosetest::Test&) {}
             audit =>
             generation_support::with_output() {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 0);
-                let first = generation::module_source(output, output.modules[0]);
-                let last = generation::module_source(output, output.modules[1]);
-                assert(find(first, "if false {\n        before_suite(t);") >= 0);
-                assert(find(last, "if false {\n        after_suite(t);") >= 0);
+                let generated = output.source[..];
+                let first = generation_support::case_text(generated, 0);
+                let last = generation_support::case_text(generated, 1);
+                assert(find(first, "if false {\n        gt_suite_0_before(t);") >= 0);
+                assert(find(last, "if false {\n        gt_suite_0_after(t);") >= 0);
                 assert(find(first, "t.suite_active = true") < 0);
-                assert(find(first, "if false {\n        run_disabled(t, identity);") >= 0);
-                assert(find(first, "fn run_disabled") >= 0);
-                assert(find(first, "sample::Fixture") > find(first, "fn run_disabled"));
+                assert(find(first, "if false {\n        gt_disabled_0(t, identity);") >= 0);
+                assert(find(first, "fn gt_disabled_0") >= 0);
+                assert(find(first, "sample::Fixture") > find(first, "fn gt_disabled_0"));
                 assert(find(first, "sample::before_each(t, fixture)") >= 0);
                 assert(find(first, "sample::after_each(t, fixture)") >= 0);
                 assert(find(last, "sample::Fixture") < 0);
-                assert(find(first, "suite setup failed") < 0);
-                assert(find(first, "source_reason()") >= 0);
+                assert(find(generated, "suite setup failed") < 0);
+                assert(find(first, "gt_source_0_reason()") >= 0);
             }
         }
     }
@@ -67,11 +68,12 @@ fn test_enabled(t: goosetest::Test&) {}
             audit =>
             generation_support::with_output() {
                 output =>
-                generation::generate(output, manifest, audit);
+                generation_support::generate(output, manifest, audit);
                 assert(generation::status(output) == 0);
-                let disabled = generation::module_source(output, output.modules[0]);
-                let enabled = generation::module_source(output, output.modules[1]);
-                assert(find(disabled, "t.suite_ready = before_suite(t)") >= 0);
+                let generated = output.source[..];
+                let disabled = generation_support::case_text(generated, 0);
+                let enabled = generation_support::case_text(generated, 1);
+                assert(find(disabled, "t.suite_ready = gt_suite_0_before(t);") >= 0);
                 assert(find(disabled, "suite setup failed") < 0);
                 assert(find(enabled, "suite setup failed") >= 0);
                 let suite = manifest.suites[0];
@@ -100,12 +102,12 @@ fn test_reason_bound(outer: goosetest::Test&) {
                 audit =>
                 generation_support::with_output() {
                     output =>
-                    generation::generate(output, manifest, audit);
+                    generation_support::generate(output, manifest, audit);
                     if length == 1024 {
                         assert(generation::status(output) == 0);
                     } else {
                         assert(generation::status(output) == 2);
-                        assert(output.modules.len == 0);
+                        assert(output.source.len == 0);
                         assert(find(output.error[..], "disabled reason") >= 0);
                     }
                 }
