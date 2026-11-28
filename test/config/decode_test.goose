@@ -40,7 +40,7 @@ fn test_retired_entry_is_unknown(outer: goosetest::Test&) {
     decode_failure(
         "{\"version\":1,\"targets\":[{\"name\":\"core\",\"entry\":\"root.goose\",\"tests\":[{\"path\":\"tests\",\"kind\":\"unit\"}]}]}",
         "invalid or unknown target field",
-        "targets"
+        "entry"
     );
 }
 

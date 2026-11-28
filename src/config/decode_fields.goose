@@ -406,6 +406,9 @@ fn has_unknown(configuration: Configuration&, tokens: JsonToken[>..]&, object: i
             known = true;
         }
         if !known {
+            // The key itself is the clearest diagnostic; callers that need a path prefix
+            // overwrite this, and target_fields preserves it so a retired `entry` is named.
+            configuration.field = value;
             return true;
         }
         index = tokens[index + 1].end;
