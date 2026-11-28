@@ -46,7 +46,7 @@ struct SourceIndexLimits {
     max_files: i64 = 4096,
     max_functions: i64 = 65536,
     max_name_bytes: i64 = 4096,
-    max_name_storage_bytes: i64 = 8388608,
+    max_name_storage_bytes: i64 = 67108864,
     max_warnings: i64 = 1024,
 }
 struct SourceIndexBuffers {

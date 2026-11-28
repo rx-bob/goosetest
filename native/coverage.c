@@ -17,7 +17,7 @@
 
 typedef struct { const uint8_t *data; int64_t len; } gt_coverage_slice;
 enum { GT_COVERAGE_LIMIT = 8388608, GT_INTERRUPTS = 16, GT_TEMP_ATTEMPTS = 32 };
-enum { GT_WRAPPER_ARGS = 256, GT_WRAPPER_BYTES = 65536, GT_WRAPPER_LOG_LIMIT = 8388608,
+enum { GT_WRAPPER_ARGS = 256, GT_WRAPPER_BYTES = 65536, GT_WRAPPER_LOG_LIMIT = 67108864,
        GT_WRAPPER_PATH = 4096 };
 
 static int copy_path(gt_coverage_slice source, char *out, size_t capacity, int allow_absolute) {
