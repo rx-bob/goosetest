@@ -77,9 +77,9 @@ The runtime package resolves in one strict order:
 1. A `goosetest` package declared in `goosetest.json` or harvested from `main.goose`.
 2. `GOOSETEST_RUNTIME`.
 3. `<exe_dir>/../share/goosetest`, installed beside the CLI.
-4. The nearest ancestor of the executable (or of the working directory) that holds
-   both `goosetest.goose` and `src/runtime/execution.goose`, which is a development
-   checkout.
+4. The nearest ancestor of the executable or of the resolved `--project` directory
+   that holds both `goosetest.goose` and `src/runtime/execution.goose`, which is a
+   development checkout.
 
 The first two are pins: an unusable pin fails instead of silently selecting another
 installation. Each candidate must expose `goosetest.goose` as a regular file, and a
