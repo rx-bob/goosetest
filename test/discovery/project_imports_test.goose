@@ -40,7 +40,7 @@ fn with_imports<F>() {
 }
 
 fn test_extraction(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "extraction");
     filesystem_support::write(root, "main.goose", EXTRACTION);
     with_imports() {
@@ -71,7 +71,7 @@ fn test_extraction(outer: goosetest::Test&) {
 
 // A repeat of the same declaration is deduplicated; a second, different source is ambiguous.
 fn test_duplicates(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "duplicates");
     filesystem_support::write(root, "main.goose",
         "import goosetest from \"../goosetest\";\nimport goosetest from \"../goosetest\";\n");
@@ -96,7 +96,7 @@ fn test_duplicates(outer: goosetest::Test&) {
 
 // Malformed declarations fail with the declaration's own line; ordinary imports never do.
 fn test_malformed(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "malformed");
     let invalid: const u8[:][6] = [
         "import goosetest from \"\";\n",
@@ -132,7 +132,7 @@ fn test_malformed(outer: goosetest::Test&) {
 
 // A library-only project harvests nothing and succeeds; the sidecar is read verbatim.
 fn test_sidecar(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "sidecar");
     with_imports() {
         imports =>
@@ -154,7 +154,7 @@ fn test_sidecar(outer: goosetest::Test&) {
 
 // Links, directories, and oversized files are refused rather than followed or truncated.
 fn test_refusals(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "refusals");
     filesystem_support::write(root, "real.goose", "fn main() {}\n");
     assert(filesystem_support::symlink("real.goose", str(root, "/main.goose")) == 0);
@@ -207,7 +207,7 @@ fn test_refusals(outer: goosetest::Test&) {
 }
 
 fn test_limits(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "limits");
     var source: u8[>..] = [];
     for index in 0..65 {
@@ -242,7 +242,7 @@ fn test_limits(outer: goosetest::Test&) {
 }
 
 fn test_missing_project(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = str(parent, "/absent");
     with_imports() {
         imports =>

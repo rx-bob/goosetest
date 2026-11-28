@@ -9,8 +9,8 @@ import test_support.process;
 import test_support.selfhost;
 
 fn test_exits(outer: goosetest::Test&) {
-    let child = selfhost_support::child();
-    let cwd = selfhost_support::scratch(outer);
+    let child = selfhost::child();
+    let cwd = selfhost::scratch(outer);
     assert(process_support::begin() == 1);
     for code in["0", "7", "127"] {
         let argv: const u8[:][3] = [child, "exit", code];
@@ -33,8 +33,8 @@ fn test_exits(outer: goosetest::Test&) {
 }
 
 fn test_launch_and_signal(outer: goosetest::Test&) {
-    let child = selfhost_support::child();
-    let cwd = selfhost_support::scratch(outer);
+    let child = selfhost::child();
+    let cwd = selfhost::scratch(outer);
     assert(process_support::begin() == 1);
     let missing = process::run(["/definitely/missing/goosetest-child"], cwd);
     assert(missing.outcome == process::Outcome.LaunchFailed);
@@ -56,8 +56,8 @@ fn test_launch_and_signal(outer: goosetest::Test&) {
 }
 
 fn test_child_only_goose_home(outer: goosetest::Test&) {
-    let child = selfhost_support::child();
-    let cwd = selfhost_support::scratch(outer);
+    let child = selfhost::child();
+    let cwd = selfhost::scratch(outer);
     assert(process_support::home_save() == 1);
     let argv: const u8[:][3] = [child, "home", "isolated compiler cache"];
     let result = process::run_with_goose_home(argv, cwd, "isolated compiler cache");
@@ -69,8 +69,8 @@ fn test_child_only_goose_home(outer: goosetest::Test&) {
 }
 
 fn test_child_environment(outer: goosetest::Test&) {
-    let child = selfhost_support::child();
-    let cwd = selfhost_support::scratch(outer);
+    let child = selfhost::child();
+    let cwd = selfhost::scratch(outer);
     let output = str(cwd, "/child-env.txt");
     let environment: const u8[:][2] = ["GT_CHILD_VALUE=child value", "GT_EMPTY="];
     let argv: const u8[:][4] = [child, "write-env", output, "GT_CHILD_VALUE"];
@@ -104,8 +104,8 @@ fn test_child_environment(outer: goosetest::Test&) {
 }
 
 fn test_output_redirect(outer: goosetest::Test&) {
-    let child = selfhost_support::child();
-    let cwd = selfhost_support::scratch(outer);
+    let child = selfhost::child();
+    let cwd = selfhost::scratch(outer);
     let output = str(cwd, "/child-stdout.txt");
     let argv: const u8[:][3] = [child, "stdout", "captured output"];
     let result = process::run_to_file(argv, cwd, output);
@@ -150,8 +150,8 @@ fn test_invalid(outer: goosetest::Test&) {
 }
 
 fn test_bounds(outer: goosetest::Test&) {
-    let child = selfhost_support::child();
-    let cwd = selfhost_support::scratch(outer);
+    let child = selfhost::child();
+    let cwd = selfhost::scratch(outer);
     var argv: const u8[:][>..] = [];
     argv.push(child);
     argv.push("ok");

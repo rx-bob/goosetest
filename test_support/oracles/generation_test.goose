@@ -1,4 +1,6 @@
-// Transitional generation driver: parent owns a fresh destination and all cleanup.
+// Direct single-buffer generator driver: the parent owns a fresh destination and cleanup.
+// argv: <project> <destination> [tiny]; "tiny" caps max_source_bytes at one byte so the
+// overflow path can be observed without materializing a 64 MiB suite.
 
 import goosetest from "../..";
 
@@ -13,11 +15,16 @@ import goosetest.src.generation.model;
 import goosetest.src.generation.runner;
 
 fn main() {
-    assert(arg_count() == 3);
+    assert(arg_count() == 3 || arg_count() == 4);
     var project: u8[>..] = [];
     var destination: u8[>..] = [];
     arg(1, project);
     arg(2, destination);
+    var tiny: u8[>..] = [];
+    if arg_count() == 4 {
+        arg(3, tiny);
+    }
+    assert(tiny.len == 0 || tiny == "tiny");
     var files: discovery::SourceFile[>..] = [];
     var roots: discovery::RootRecord[>..] = [];
     var exclusions: discovery::ExclusionRule[>..] = [];
@@ -46,17 +53,25 @@ fn main() {
         print("invalid project for generation");
         exit(2);
     }
-    exit(emit(manifest, audit, destination));
+    let limit = if tiny.len > 0 {
+        1
+    } else {
+        67108864
+    };
+    exit(emit(manifest, audit, destination, limit));
 }
 
-fn emit(manifest: discovery::Manifest&, audit: discovery::MirrorAudit&, destination: u8[:]) -> i32 {
+fn emit(manifest: discovery::Manifest&, audit: discovery::MirrorAudit&, destination: u8[:],
+    limit: i64) -> i32 {
     var source: u8[>..] = [];
     var errors: u8[>..] = [];
-    var output = generation::new_output(source, errors);
+    var output = generation::new_output(source, errors, generation::Limits {
+            max_source_bytes: limit,
+        });
     var packages: generation::PackageImport[>..] = [];
     generation::generate(output, manifest, audit, generation::RootSpec {
             packages: packages,
-            completion_path: "goosetest_generated/completion",
+            completion_path: "completion",
         });
     if generation::status(output) != 0 {
         print(output.error);

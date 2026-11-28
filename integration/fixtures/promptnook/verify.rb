@@ -36,7 +36,10 @@ Dir.mktmpdir('goosetest-promptnook-adoption-') do |temporary|
   project = work / 'promptnook-shaped consumer'
   project.mkdir
   (work / 'goosetest').symlink_to(repo)
-  env = environment('GOOSE_HOME' => (work / 'cache').to_s)
+  cache = work / 'workspace'
+  env = environment('GOOSE_HOME' => (work / 'cache').to_s,
+                    'GOOSETEST_CACHE' => cache.to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
 
   # Keep application-shaped paths at project root; only selected pure source
   # declarations are snapshotted into these modules.
@@ -48,10 +51,10 @@ Dir.mktmpdir('goosetest-promptnook-adoption-') do |temporary|
   (project / 'goosetest.json').write_text(json_dump(
     'version' => 1,
     'targets' => [
-      { 'name' => 'core', 'entry' => 'goosetest_core.goose',
+      { 'name' => 'core', 'build' => 'goosetest_core.build',
         'tests' => [{ 'path' => 'tests/core', 'kind' => 'unit' }],
         'mirror' => { 'policy' => 'off', 'pairs' => [] } },
-      { 'name' => 'database', 'entry' => 'goosetest_database.goose',
+      { 'name' => 'database', 'build' => 'goosetest_database.build',
         'tests' => [{ 'path' => 'tests/database', 'kind' => 'integration' }],
         'mirror' => { 'policy' => 'off', 'pairs' => [] } }
     ]
@@ -70,7 +73,8 @@ Dir.mktmpdir('goosetest-promptnook-adoption-') do |temporary|
     result = run_fixture(args, work, env)
     assert_includes(result.stdout, "PASS #{DOMAIN_ID} (".b, "domain run #{profile}")
     assert_includes(result.stdout, '1 passed, 0 failed'.b)
-    assert(!(project / 'goosetest_generated/database/tests').exist?)
+    assert(!(cache / Digest::SHA256.hexdigest(project.realpath.to_s) /
+             'database/tests').exist?, 'core target compiled the database sidecar')
     assert(!(project / RESOURCE).exist?)
   end
 
@@ -78,7 +82,8 @@ Dir.mktmpdir('goosetest-promptnook-adoption-') do |temporary|
                          '--profile', 'debug'], work, env, 2)
   assert_includes(missing.stderr, 'compilation for target database'.b)
   assert_includes(missing.stderr, 'unavailable_libsql.c'.b)
-  assert(!(project / 'goosetest_generated/database/completion').exist?)
+  assert(!(cache / Digest::SHA256.hexdigest(project.realpath.to_s) /
+           'database/completion').exist?, 'failed database target wrote a completion record')
 
   # This placeholder satisfies only the stand-in's optional link boundary; it
   # is not libSQL and the test never imports or calls Promptnook database code.

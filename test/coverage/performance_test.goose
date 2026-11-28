@@ -223,7 +223,7 @@ fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> PipelineO
 }
 
 fn scenario(outer: goosetest::Test&, name: const u8[:]) -> u8[>..] {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let root = str(scratch, "/", name);
     assert(make_dir(root));
     assert(make_dir(str(root, "/project")));
@@ -289,7 +289,7 @@ fn test_disabled_path_no_provider_calls(outer: goosetest::Test&) {
 // The index reads only the compiled file set, once each: a per-file budget admits every
 // compiled file exactly once, and a duplicate entry is detected by the same accounting.
 fn test_source_index_single_pass(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "index");
     let a = "namespace a;\nfn alpha() -> i64 { return 1; }\n";
     let b = "namespace b;\nfn beta() -> i64 { return 2; }\nfn gamma() -> i64 { return 3; }\n";
@@ -355,9 +355,14 @@ fn test_source_index_single_pass(outer: goosetest::Test&) {
     let duplicated: const u8[:][3] = ["src/a.goose", "src/b.goose", "src/b.goose"];
     assert(coverage::build_index(project[..], duplicated[..], repeated)
         == coverage::SourceIndexError.TotalBytes);
+    assert(single_source_call("build_index(project, compiled.files"));
+}
+
+// The index call appears in exactly one source location, so the single-pass test cannot pass
+// by duplicating the call site instead of the scan.
+fn single_source_call(needle: const u8[:]) -> bool {
     var callers: i64 = 0;
-    assert(scan_sources("build_index(project, compiled.files", callers));
-    assert(callers == 1);
+    return scan_sources(needle, callers) && callers == 1;
 }
 
 // The publication boundary writes once: after a successful finish the collector is marked
@@ -383,7 +388,7 @@ fn test_report_written_once(outer: goosetest::Test&) {
     let loop_at = find(cli[..], "run_selected_targets(options");
     assert(loop_at >= 0);
     assert(find(cli[loop_at..], "coverage::finish_report(") >= 0);
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "report");
     var arena: u8[>..] = [];
     var hits: coverage::HitRecord[>..] = [];
@@ -447,7 +452,7 @@ fn test_cache_failure_records_cause(outer: goosetest::Test&) {
 // A failed write must leave the collector unpublished so a retry can publish: this fails if
 // published is recorded before the write, or if the failed completion zeroes the counts.
 fn test_failed_write_retries(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "retry");
     assert(write_file(str(project[..], "/coverage"), "blocked"));
     var arena: u8[>..] = [];
@@ -554,7 +559,7 @@ fn scan_sources(needle: const u8[:], total: i64&) -> bool {
 // Oversized provider documents are rejected from the stream before their symbols are
 // retained, and the symbol budget bounds what the parser keeps.
 fn test_oversized_provider_document(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let oversized = str(scratch, "/oversized.json");
     var document: u8[>..] = [];
     document.append("{\"data\":[{\"functions\":[{\"name\":\"");

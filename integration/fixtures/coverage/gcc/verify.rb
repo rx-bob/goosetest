@@ -45,8 +45,8 @@ rescue FixtureSupport::Failure, Errno::ENOENT
 end
 
 # Placement is what the runtime writes; pairing copies are gcov's own working set.
-def profile_gcda(project)
-  project.rglob('**/profiles/*.gcda').map(&:to_s).sort
+def profile_gcda(workspace)
+  workspace.rglob('**/profiles/*.gcda').map(&:to_s).sort
 end
 
 def assert_under(paths, directory, message)
@@ -94,12 +94,18 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   root = Pathname.new(temporary).realpath
   project = root / 'project'
   FixtureSupport.materialize_templates(fixture / 'project', project)
-  (root / 'goosetest').symlink_to(FixtureSupport.repo)
+  (project / 'main.goose').write_text(
+    "import goosetest from \"#{FixtureSupport.repo}\";\n"
+  )
+  workspace_base = root / 'workspace'
   env = FixtureSupport.environment('GOOSE_HOME' => (root / 'cache').to_s,
-                                   'GOOSE_CC' => compiler.to_s)
+                                   'GOOSE_CC' => compiler.to_s,
+                                   'GOOSETEST_CACHE' => workspace_base.to_s,
+                                   'GOOSETEST_RUNTIME' => FixtureSupport.repo.to_s)
   env['SDKROOT'] = sdk unless sdk.nil?
 
-  target_root = project / 'goosetest_generated/coverage/default'
+  workspace = workspace_base / Digest::SHA256.hexdigest(project.realpath.to_s)
+  target_root = workspace / 'coverage/default'
   debug_profiles = target_root / 'debug/profiles'
   debug_pairs = target_root / 'debug/gcov-pairs'
   debug = FixtureSupport.run_capture([cli, 'test', '--project', project],
@@ -147,7 +153,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert_equal(6, uncalled['line'], 'uncalled function declaration line')
   FixtureSupport.assert_equal(false, uncalled['covered'], 'uncalled covered flag')
 
-  debug_gcda = profile_gcda(project)
+  debug_gcda = profile_gcda(workspace)
   FixtureSupport.assert(!debug_gcda.empty?, '.gcda files were not produced')
   assert_under(debug_gcda, debug_profiles, '.gcda outside the per-target directory')
   FixtureSupport.assert(debug_gcda.all? { |path| File.dirname(path) == debug_profiles.to_s },
@@ -188,7 +194,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert(!stale.file?, 'stale .gcda survived the pre-run clean')
   FixtureSupport.assert(keep.file?, 'pre-run clean removed an unrelated file')
   FixtureSupport.assert(!stale_pair.file?, 'stale gcov pairing file survived the pre-run clean')
-  FixtureSupport.assert_equal(debug_gcda, profile_gcda(project),
+  FixtureSupport.assert_equal(debug_gcda, profile_gcda(workspace),
                               'gcda set changed across an identical rerun')
   assert_pairs(debug_pairs, debug_gcda.length)
 
@@ -202,7 +208,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                         'relative --project doubled the project path')
   FixtureSupport.assert(!(project / 'project').exist?,
                         'relative --project created a nested project copy')
-  FixtureSupport.assert_equal(debug_gcda, profile_gcda(project),
+  FixtureSupport.assert_equal(debug_gcda, profile_gcda(workspace),
                               'relative --project moved the .gcda files')
   FixtureSupport.assert(debug_gcda.all? { |path| File.dirname(path) == debug_profiles.to_s },
                         'relative --project broke flat placement', debug_gcda)
@@ -228,7 +234,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                                  .map(&:to_s).sort
   FixtureSupport.assert(!optimized_gcda.empty?, 'optimized .gcda files were not produced')
   assert_under(optimized_gcda, optimized_profiles, 'optimized .gcda outside the target directory')
-  FixtureSupport.assert_equal(debug_gcda, profile_gcda(project) - optimized_gcda,
+  FixtureSupport.assert_equal(debug_gcda, profile_gcda(workspace) - optimized_gcda,
                               'optimized run disturbed the debug .gcda set')
   assert_pairs(target_root / 'optimized/gcov-pairs', optimized_gcda.length)
   # gcc -O2 inlines or eliminates the fixture functions, so the optimized gcov export may drop
@@ -271,7 +277,9 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   wrapped = FixtureSupport.environment('GOOSE_HOME' => (root / 'wrapped-cache').to_s,
                                        'GOOSE_CC' => wrapper.to_s,
                                        'GT_REAL_CC' => compiler.to_s,
-                                       'GT_ENV_LOG' => env_log.to_s)
+                                       'GT_ENV_LOG' => env_log.to_s,
+                                       'GOOSETEST_CACHE' => workspace_base.to_s,
+                                       'GOOSETEST_RUNTIME' => FixtureSupport.repo.to_s)
   wrapped['SDKROOT'] = sdk unless sdk.nil?
   non_strict = FixtureSupport.run_capture([cli, 'test', '--project', project],
                                           chdir: root, env: wrapped, timeout: 300)
@@ -312,7 +320,9 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   bad_gcov.chmod(0o755)
   bad_env = FixtureSupport.environment('GOOSE_HOME' => (root / 'bad-cache').to_s,
                                        'GOOSE_CC' => bad_compiler.to_s,
-                                       'GT_REAL_CC' => compiler.to_s)
+                                       'GT_REAL_CC' => compiler.to_s,
+                                       'GOOSETEST_CACHE' => workspace_base.to_s,
+                                       'GOOSETEST_RUNTIME' => FixtureSupport.repo.to_s)
   bad_env['SDKROOT'] = sdk unless sdk.nil?
   old_format = FixtureSupport.run_capture([cli, 'test', '--project', project],
                                           chdir: root, env: bad_env, timeout: 300)
@@ -351,7 +361,9 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   cancelling.chmod(0o755)
   cancel_env = FixtureSupport.environment('GOOSE_HOME' => (root / 'cancel-cache').to_s,
                                           'GOOSE_CC' => passthrough.to_s,
-                                          'GT_REAL_CC' => compiler.to_s)
+                                          'GT_REAL_CC' => compiler.to_s,
+                                          'GOOSETEST_CACHE' => workspace_base.to_s,
+                                          'GOOSETEST_RUNTIME' => FixtureSupport.repo.to_s)
   cancel_env['SDKROOT'] = sdk unless sdk.nil?
   cancelled = FixtureSupport.run_capture([cli, 'test', '--project', project],
                                          chdir: root, env: cancel_env, timeout: 300)

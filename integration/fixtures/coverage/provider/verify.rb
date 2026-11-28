@@ -14,18 +14,12 @@ Dir.mktmpdir('goosetest-coverage-provider-') do |temporary|
   (project / 'tests/alpha').mkdir(parents: true)
   (project / 'tests/beta').mkdir
   targets = %w[alpha beta].map do |name|
-    { 'name' => name, 'entry' => "goosetest_#{name}.goose",
-      'tests' => [{ 'path' => "tests/#{name}", 'kind' => 'unit' }] }
+    { 'name' => name, 'tests' => [{ 'path' => "tests/#{name}", 'kind' => 'unit' }] }
   end
   (project / 'goosetest.json').write_text(FixtureSupport.json_dump(
                                             { 'version' => 1, 'targets' => targets }
                                           ))
   %w[alpha beta].each do |name|
-    (project / "goosetest_#{name}.goose").write_text(
-      "import goosetest from \"#{repo}\";\n" \
-      "import goosetest_generated.#{name}.runner;\n" \
-      'fn main() { exit(goosetest_generated::run_all()); }' + "\n"
-    )
     (project / "tests/#{name}/case_test.goose").write_text(
       "namespace #{name}_test;\nimport goosetest;\n" \
       'fn test_ok(t: goosetest::Test&) { t.assert_true(true); }' + "\n"
@@ -64,7 +58,8 @@ Dir.mktmpdir('goosetest-coverage-provider-') do |temporary|
     'GOOSE_HOME' => (root / 'cache').to_s,
     'GT_PROBE_LOG' => probe_log.to_s,
     'GT_GOOSE' => goose.to_s,
-    'GT_VENDOR' => vendor.to_s
+    'GT_VENDOR' => vendor.to_s,
+    'GOOSETEST_RUNTIME' => repo.to_s
   )
   arguments = [cli, 'test', '--project', project, '--target', 'alpha', '--target', 'beta',
                '--compiler', driver]

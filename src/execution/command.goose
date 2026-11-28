@@ -200,15 +200,7 @@ fn runner_spec(options: arguments::Options&, configuration: config::Configuratio
     // project's own goosetest.goose facade.
     let self_hosted = declared.len == 0 && environment.len == 0
         && project_package(options.project);
-    if !self_hosted && !runtime_locator::resolve(runtime_locator::Request {
-            declared: declared[..],
-            project: options.project,
-            executable: "",
-            environment: environment[..],
-            workdir: options.project,
-        }, buffers.runtime, buffers.diagnostic) {
-        generation::fail(output, "", str("cannot resolve the goosetest runtime package: ",
-            buffers.diagnostic));
+    if !self_hosted && !resolve_runtime(options, declared[..], environment[..], output, buffers) {
         return generation::RootSpec {
             packages: buffers.packages,
         };
@@ -230,6 +222,22 @@ fn runner_spec(options: arguments::Options&, configuration: config::Configuratio
         completion_path: completion,
         fail_fast: options.fail_fast,
     };
+}
+
+fn resolve_runtime(options: arguments::Options&, declared: u8[:], environment: u8[:],
+    output: generation::Output&, buffers: SpecBuffers&) -> bool {
+    if runtime_locator::resolve(runtime_locator::Request {
+            declared: declared,
+            project: options.project,
+            executable: "",
+            environment: environment,
+            workdir: options.project,
+        }, buffers.runtime, buffers.diagnostic) {
+        return true;
+    }
+    generation::fail(output, "", str("cannot resolve the goosetest runtime package: ",
+        buffers.diagnostic));
+    return false;
 }
 
 fn entry_hook(source: root_inputs::Hook) -> generation::EntryHook {
@@ -276,8 +284,8 @@ fn target_label(target: Target) -> const u8[:] {
     return target_key(target);
 }
 
-fn materialize(options: arguments::Options&, output: generation::Output&, target: Target,
-    main_build: const u8[:], collector: coverage::Collector&) -> Result {
+fn prepare_workspace(options: arguments::Options&, target: Target,
+    collector: coverage::Collector&) -> i32 {
     let key = target_key(target);
     let prepared = staging::prepare_dirs(target.workspace, key,
         arguments::profile_name(options.profile), false);
@@ -286,10 +294,7 @@ fn materialize(options: arguments::Options&, output: generation::Output&, target
             ": native error ", -prepared, "; check --cache-root and directory permissions. ",
             "Run incomplete.\n"));
         record_stage_failure(collector, target, "cannot create the workspace target directory");
-        return Result {
-            status: 2,
-            continue_allowed: true,
-        };
+        return 2;
     }
     var target_dir: u8[>..] = [];
     target_dir = str(target.workspace, "/", key);
@@ -298,10 +303,7 @@ fn materialize(options: arguments::Options&, output: generation::Output&, target
         write_stderr(str("ERROR: workspace target directory for target ", target_label(target),
             ": native error ", -directory, "; run incomplete.\n"));
         record_stage_failure(collector, target, "cannot open the workspace target directory");
-        return Result {
-            status: 2,
-            continue_allowed: true,
-        };
+        return 2;
     }
     let binary_reset = staging::reset_file(directory, STALE_BINARY);
     let completion_reset = staging::reset_file(directory, COMPLETION_RECORD);
@@ -317,6 +319,15 @@ fn materialize(options: arguments::Options&, output: generation::Output&, target
         write_stderr(str("ERROR: stale execution artifact removal for target ",
             target_label(target), ": native error ", -error, "; run incomplete.\n"));
         record_stage_failure(collector, target, "stale execution artifact removal failed");
+        return 2;
+    }
+    return 0;
+}
+
+fn materialize(options: arguments::Options&, output: generation::Output&, target: Target,
+    main_build: const u8[:], collector: coverage::Collector&) -> Result {
+    let key = target_key(target);
+    if prepare_workspace(options, target, collector) != 0 {
         return Result {
             status: 2,
             continue_allowed: true,
@@ -509,47 +520,45 @@ fn unlink_ephemeral(options: arguments::Options&, target: Target) -> i32 {
     return status;
 }
 
-fn build_and_execute(options: arguments::Options&, execution: Execution,
-    collector: coverage::Collector&, plan: coverage::TargetPlan) -> Result {
-    let target = execution.target;
-    var cc_path: u8[>..] = [];
-    var build_storage: u8[>..] = [];
-    var build_entries: const u8[:][>..] = [];
-    var build_coverage = false;
-    if collector.config.enabled {
-        if plan.cancel_signal > 0 {
-            coverage::fail_plan(collector, plan, target_label(target),
-                coverage::TargetStatus.Failed, plan.error);
-            write_stderr(str("ERROR: coverage probe for target ", target_label(target),
-                " was cancelled; run incomplete.\n"));
-            discard_staged(options, target);
-            return Result {
-                status: 128 + plan.cancel_signal,
-                continue_allowed: false,
-            };
-        }
-        if !plan.ready {
-            coverage::fail_plan(collector, plan, target_label(target),
-                coverage::TargetStatus.Failed, plan.error);
-        } else if coverage::build_environment(plan, build_entries, build_storage) {
-            build_coverage = true;
-            cc_path.append(plan.wrapper[..]);
-        } else {
-            coverage::fail_plan(collector, plan, target_label(target),
-                coverage::TargetStatus.Failed, "coverage build environment is unavailable");
-            plan.ready = false;
-        }
+fn coverage_environment(options: arguments::Options&, execution: Execution,
+    collector: coverage::Collector&, plan: coverage::TargetPlan, cc_path: u8[>..]&,
+    entries: const u8[:][>..]&, storage: u8[>..]&, build_coverage: bool&) -> i32 {
+    if !collector.config.enabled {
+        return 0;
     }
-    var compiler_home: u8[>..] = [];
+    let target = execution.target;
+    if plan.cancel_signal > 0 {
+        coverage::fail_plan(collector, plan, target_label(target),
+            coverage::TargetStatus.Failed, plan.error);
+        write_stderr(str("ERROR: coverage probe for target ", target_label(target),
+            " was cancelled; run incomplete.\n"));
+        discard_staged(options, target);
+        return 128 + plan.cancel_signal;
+    }
+    if !plan.ready {
+        coverage::fail_plan(collector, plan, target_label(target),
+            coverage::TargetStatus.Failed, plan.error);
+    } else if coverage::build_environment(plan, entries, storage) {
+        build_coverage = true;
+        cc_path.append(plan.wrapper[..]);
+    } else {
+        coverage::fail_plan(collector, plan, target_label(target),
+            coverage::TargetStatus.Failed, "coverage build environment is unavailable");
+        plan.ready = false;
+    }
+    return 0;
+}
+
+fn prepare_cache(options: arguments::Options&, execution: Execution,
+    collector: coverage::Collector&, plan: coverage::TargetPlan, build_coverage: bool,
+    compiler_home: u8[>..]&) -> i32 {
+    let target = execution.target;
     if !build::cache_home(compiler_home, execution.workspace, execution.key, options.profile,
         build_coverage) {
         write_stderr("ERROR: compiler cache path exceeds 4095 bytes; run incomplete.\n");
         record_cache_failure(collector, plan, target, "compiler cache path exceeds 4095 bytes");
         discard_staged(options, target);
-        return Result {
-            status: 2,
-            continue_allowed: true,
-        };
+        return 2;
     }
     let workspace_dirs = staging::prepare_dirs(execution.workspace, execution.key,
         arguments::profile_name(options.profile), build_coverage);
@@ -559,6 +568,28 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
             "Run incomplete.\n"));
         record_cache_failure(collector, plan, target, "cannot create the workspace cache directories");
         discard_staged(options, target);
+        return 2;
+    }
+    return 0;
+}
+
+fn build_and_execute(options: arguments::Options&, execution: Execution,
+    collector: coverage::Collector&, plan: coverage::TargetPlan) -> Result {
+    let target = execution.target;
+    var cc_path: u8[>..] = [];
+    var build_storage: u8[>..] = [];
+    var build_entries: const u8[:][>..] = [];
+    var build_coverage = false;
+    let coverage_status = coverage_environment(options, execution, collector, plan, cc_path,
+        build_entries, build_storage, build_coverage);
+    if coverage_status != 0 {
+        return Result {
+            status: coverage_status,
+            continue_allowed: false,
+        };
+    }
+    var compiler_home: u8[>..] = [];
+    if prepare_cache(options, execution, collector, plan, build_coverage, compiler_home) != 0 {
         return Result {
             status: 2,
             continue_allowed: true,

@@ -66,7 +66,13 @@ Dir.mktmpdir('goosetest-goosefmt-') do |temporary|
     path.parent.mkdir(parents: true)
     copy_file(template, path)
   end
-  (work / 'framework').symlink_to(repo)
+  # Declared packages replace the authored root: the consumer resolves its vendor copy and the
+  # runtime without depending on where the CLI binary happens to live.
+  # Zero-root projects declare their packages in main.goose; the generated runner inherits them.
+  (project / 'main.goose').write_text(
+    "import goosefmt from \"../vendor\";\n" \
+    "import goosetest from \"#{repo}\";\n"
+  )
   run_fixture(['goosefmt', 'check', '--config', repo / '.goosefmt.toml', project], work, env)
   listing = run_fixture([cli, 'list', '--project', project], work, env)
   listed = listing.stdout.force_encoding('UTF-8').scan(/^(?:unit|integration)  (\S+)  \(/).flatten

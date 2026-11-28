@@ -13,12 +13,10 @@ Dir.mktmpdir('goosetest-lifecycle-') do |temporary|
   (project / 'src').mkdir
   (project / 'test').mkdir
   (project / 'src/lifecycle.goose').write_text("namespace lifecycle;\n")
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"#{repo}\";\nimport goosetest_generated.runner;\n" \
-    "import os;\nfn main() { exit(goosetest_generated::run_all()); }\n"
-  )
   test = project / 'test/lifecycle_test.goose'
-  env = environment('GOOSE_HOME' => (project / 'cache').to_s)
+  # No authored root: the runtime package is named explicitly for an out-of-tree project.
+  env = environment('GOOSE_HOME' => (project / 'cache').to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
 
   run_case = lambda do |source, status|
     test.write_text(source)
@@ -27,8 +25,27 @@ Dir.mktmpdir('goosetest-lifecycle-') do |temporary|
     result = run_capture([cli, 'test', '--project', project], env: env, timeout: 120)
     assert(result.status == status, 'unexpected status',
            [result.status, result.stdout, result.stderr])
-    generated = project / 'goosetest_generated'
-    check_generated_style(generated, repo) if generated.exist?
+    # Native resource events are appended per run, so the probe below must not add its own.
+    resource_log = project / 'resource-events'
+    observed = resource_log.exist? ? resource_log.read_text : nil
+    # The single retained buffer must still satisfy the generated-source style budget; a
+    # scenario that fails before generation leaves nothing to inspect.
+    keep = run_capture([cli, 'test', '--project', project, '--keep-generated'], env: env,
+                       timeout: 120)
+    runner = project / '.goosetest_runner.goose'
+    if runner.exist?
+      assert(keep.stderr.include?('.goosetest_runner.goose'.b), 'missing keep-generated notice',
+             keep.stderr)
+      style_root = project / 'generated-style'
+      style_root.mkdir(parents: true)
+      copy_file(runner, style_root / '.goosetest_runner.goose')
+      check_generated_style(style_root, repo)
+    else
+      assert_includes(keep.stderr, 'Discovery incomplete'.b)
+    end
+    runner.unlink(missing_ok: true)
+    (project / '.goosetest_runner.build').unlink(missing_ok: true)
+    resource_log.write_text(observed) unless observed.nil?
     [result.stdout, result.stderr]
   end
 
@@ -175,7 +192,7 @@ Dir.mktmpdir('goosetest-lifecycle-') do |temporary|
         return close(fd);
     }
   C
-  (project / 'goosetest_root.build').write_text('c_sources = ["resource.c"];' + "\n")
+  (project / 'main.build').write_text('c_sources = ["resource.c"];' + "\n")
   resource_source = <<~GOOSE
     namespace lifecycle_resource_test;
     import goosetest;

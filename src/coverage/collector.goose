@@ -143,7 +143,7 @@ fn target_key(name: const u8[:]) -> const u8[:] {
     return name;
 }
 
-// A coverage target key is exactly one directory segment under goosetest_generated/coverage.
+// A coverage target key is exactly one directory segment under the workspace coverage root.
 // Validation runs before any directory is created, so a rejected key never writes a path
 // outside the generated coverage root. Config decoding already rejects these shapes; this
 // check keeps the coverage layer safe when it is driven by another caller. The length bound

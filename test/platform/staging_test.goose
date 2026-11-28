@@ -1,4 +1,4 @@
-// Prepared ownership constrains writes and completion accepts only an exact status record.
+// The workspace lock is exclusive per project and completion accepts only an exact record.
 namespace staging_test;
 
 import os;
@@ -10,56 +10,10 @@ import src.platform.staging;
 import test_support.filesystem;
 import test_support.selfhost;
 
-fn test_claimed_names(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
-    assert(write_file(str(root, "/goosetest_root.goose"), "// owned root\n"));
-    let fd = staging::create(root);
-    assert(fd >= 0);
-    assert(staging::prepare(fd, "runner.goose\n") == 0);
-    assert(staging::write(fd, "unclaimed.goose", "unowned") != 0);
-    assert(staging::write(fd, "../escape.goose", "escape") != 0);
-    assert(staging::write(fd, "runner.goose", "namespace generated;\n") == 0);
-    assert(staging::finish(fd, "runner.goose\n") == 0);
-    assert(filesystem::close_project(fd) == 0);
-    assert(!file_exists(str(root, "/escape.goose")));
-}
-
-fn test_lock_contention(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
-    assert(write_file(str(root, "/goosetest_root.goose"), "// owned root\n"));
-    let held = staging::create(root);
-    assert(held >= 0);
-    let blocked = staging::create(root);
-    assert(blocked < 0);
-    assert(staging::contended(blocked));
-    assert(filesystem::close_project(held) == 0);
-    let retry = staging::create(root);
-    assert(retry >= 0);
-    assert(!staging::contended(retry));
-    assert(!staging::contended(0));
-    assert(!staging::contended(-2));
-    assert(filesystem::close_project(retry) == 0);
-}
-
-fn test_completion_bytes(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
-    assert(write_file(str(root, "/goosetest_root.goose"), "// owned root\n"));
-    let fd = staging::create(root);
-    assert(fd >= 0);
-    assert(staging::completion(fd, 0) != 0);
-    let completion = str(root, "/goosetest_generated/completion");
-    assert(write_file(completion, "0\n"));
-    assert(staging::completion(fd, 0) == 0);
-    assert(staging::completion(fd, 1) != 0);
-    assert(write_file(completion, "0\nextra"));
-    assert(staging::completion(fd, 0) != 0);
-    assert(filesystem::close_project(fd) == 0);
-}
-
 // The workspace path is derived from realpath(project), so alternate spellings collide and
 // an unrelated project gets its own lock. Base creation writes nothing inside the project.
 fn test_workspace_resolution(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "project");
     let base = str(scratch, "/cache");
     assert(make_dir(base));
@@ -108,7 +62,7 @@ fn test_workspace_resolution(outer: goosetest::Test&) {
 }
 
 fn test_workspace_lock_scope(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "project");
     let base = str(scratch, "/cache");
     assert(make_dir(base));
@@ -119,6 +73,8 @@ fn test_workspace_lock_scope(outer: goosetest::Test&) {
     let blocked = staging::workspace(project, base, blocked_path);
     assert(blocked < 0);
     assert(staging::contended(blocked));
+    assert(!staging::contended(0));
+    assert(!staging::contended(-2));
     let other = filesystem_support::project(scratch, "other");
     var other_path: u8[>..] = [];
     let other_fd = staging::workspace(other, base, other_path);
@@ -134,7 +90,7 @@ fn test_workspace_lock_scope(outer: goosetest::Test&) {
 }
 
 fn test_ephemeral_round_trip(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "project");
     let fd = filesystem::open_project(project);
     assert(fd >= 0);
@@ -156,7 +112,7 @@ fn test_ephemeral_round_trip(outer: goosetest::Test&) {
 // A stale sentinel-owned file (for example after SIGKILL) is reclaimed, while a user file,
 // symlink, or unsupported name is refused and left untouched.
 fn test_ephemeral_refusals(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "project");
     let fd = filesystem::open_project(project);
     assert(fd >= 0);
@@ -216,7 +172,7 @@ fn test_ephemeral_refusals(outer: goosetest::Test&) {
 }
 
 fn test_cache_reset_and_completion(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "project");
     let base = str(scratch, "/cache");
     assert(make_dir(base));

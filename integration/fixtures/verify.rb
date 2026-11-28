@@ -69,6 +69,9 @@ def main
     scratch.mkdir
     env = FixtureSupport.environment(
       'GOOSE_HOME' => (work / 'cache').to_s,
+      # Fixtures build the CLI into a scratch directory, so the checkout beside it is not on
+      # the locator's search path; the documented override names the runtime explicitly.
+      'GOOSETEST_RUNTIME' => REPO.to_s,
       'TMPDIR' => scratch.to_s,
       'RUBYOPT' => '',
       'RUBYLIB' => ''
@@ -90,7 +93,7 @@ def main
       ['self_host', [cli]], ['cli', [cli, oracle]], ['coverage/clang', [cli]], ['execution', [cli]],
       ['coverage/provider', [cli]], ['coverage/gcc', [cli]], ['coverage', [cli]],
       ['artifacts', [cli]], ['limits', [cli]], ['configured', [cli]], ['targets', [cli]],
-      ['profiles', [cli]],
+      ['profiles', [cli]], ['generation', [cli]],
       ['process', [process_oracle, process_child]],
       ['disabled', [cli]],
       ['selection', [cli]], ['lifecycle', [cli]], ['suite', [cli]],

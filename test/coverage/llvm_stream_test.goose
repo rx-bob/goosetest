@@ -8,7 +8,7 @@ import src.coverage.llvm_stream;
 import test_support.selfhost;
 
 fn test_chunk_boundaries(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = str(root, "/stream.txt");
     assert(write_file(path, "a b"));
     var chunk: u8[>..] = [];
@@ -27,7 +27,7 @@ fn test_chunk_boundaries(outer: goosetest::Test&) {
 }
 
 fn test_export_limit(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = str(root, "/stream-limit.txt");
     assert(write_file(path, "abcd"));
     var chunk: u8[>..] = [];

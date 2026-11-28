@@ -1,9 +1,4 @@
-# Disposable legacy/target artifacts and profile caches; tracked example sources include a snapshot.
-**/goosetest_generated/*
-!examples/basic/goosetest_generated/.owner
-!examples/basic/goosetest_generated/.manifest
-
-# Local CLI build outputs.
+# Disposable profile caches; generated source only exists during `goosetest test`.
 /build/
 
 # Coverage reports are written per project, so ignore the report directory at any depth.
@@ -11,8 +6,12 @@
 !src/coverage/
 !test/coverage/
 !integration/fixtures/coverage/
-!test_support/fixtures/coverage/
-!examples/basic/goosetest_generated/*.goose
+
+# The ephemeral runner pair is written and unlinked around `goose build`; `--keep-generated`
+# must never let it become tracked.
+**/.goosetest_runner.goose
+**/.goosetest_runner.build
+**/.goosetest_runner.tmp
 
 # macOS Finder metadata.
 .DS_Store

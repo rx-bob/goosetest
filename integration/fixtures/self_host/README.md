@@ -29,7 +29,10 @@ these on completion or failure. Compiler and runner deadlines are 600 seconds;
 each subprocess has a 900-second parent deadline. The CLI owns its generated
 artifacts using its normal lifecycle. No installed binary is written by verification.
 
-The authored `goosetest_root.goose` supplies the repository's native test adapters
-and calls `goosetest_generated::run_all()`. Helpers and standalone compiler/runtime
-oracles live under `test_support/`, outside the discovery roots. The old bootstrap
-executables are not required to register the repository's tests.
+The repository declares one `selfhost` target in `goosetest.json`: `test/` and
+`integration/` roots, a strict `src`/`test` mirror pair, `goosetest_root.build` for
+the native test adapters, and the `test_support.selfhost::prepare` /
+`::cleanup` run hooks. There is no authored root module: the CLI generates
+`.goosetest_runner.goose`, builds it, unlinks it, and runs the cached binary.
+Helpers and standalone compiler/runtime oracles live under `test_support/`,
+outside the discovery roots, so no registration list is needed.

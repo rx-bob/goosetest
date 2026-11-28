@@ -112,6 +112,51 @@ fn apply_metadata(collector: Collector&, report: Report&) {
     report.fail_fast = collector.config.fail_fast;
 }
 
+fn merge_report(collector: Collector&, results: ProviderResult[>..]&, buffers: Buffers&,
+    incomplete_run: bool, reason: const u8[:]) -> Report {
+    var report = merge(results[..], buffers);
+    apply_metadata(collector, report);
+    // Coverage was enabled but the run produced no provider record at all. This zero-record
+    // document is the last-resort fallback for callers with no target identity: it claims no
+    // target (targets stays empty) and no success, only that no identity was available. The
+    // CLI records every selected target before finishing, so a CLI run with selected targets
+    // never reaches this branch; when a preflight abort reaches it, the caller supplies the
+    // deterministic reason and the run_incomplete warning names the run instead.
+    if results.len == 0 {
+        let code: const u8[:] = if reason.len > 0 {
+            "run_incomplete"
+        } else {
+            "no_provider_data"
+        };
+        let message: const u8[:] = if reason.len > 0 {
+            reason
+        } else {
+            "coverage produced no provider data"
+        };
+        push_warning(buffers, code, "", message);
+        report.warnings = buffers.warnings;
+    }
+    // A target skipped by fail-fast (or by a prior fatal target) produced no coverage data.
+    // It stays out of targets[] per the per-target rule; the report is marked incomplete
+    // instead of pretending the selected set completed.
+    report.incomplete = report.incomplete || collector.failure || incomplete_run
+        || results.len == 0;
+    return report;
+}
+
+fn report_failed(collector: Collector&, buffers: Buffers&, results_len: i64, rendered: Error,
+    written: bool) -> bool {
+    if buffers.error != Error.None {
+        warn_failure("report", "coverage merge failed");
+    } else if rendered != Error.None {
+        warn_failure("report", "cannot render the coverage report");
+    } else if !written {
+        warn_failure("report", "cannot write the coverage report");
+    }
+    return collector.failure || results_len == 0 || buffers.error != Error.None
+        || rendered != Error.None || !written;
+}
+
 fn finish_report(collector: Collector&, test_status: i32, incomplete_run: bool = false,
     reason: const u8[:] = "") -> Completion {
     var completion = Completion {
@@ -156,33 +201,7 @@ fn finish_report(collector: Collector&, test_status: i32, incomplete_run: bool =
         bounds: bounds,
         paths: paths,
     };
-    var report = merge(results[..], buffers);
-    apply_metadata(collector, report);
-    // Coverage was enabled but the run produced no provider record at all. This zero-record
-    // document is the last-resort fallback for callers with no target identity: it claims no
-    // target (targets stays empty) and no success, only that no identity was available. The
-    // CLI records every selected target before finishing, so a CLI run with selected targets
-    // never reaches this branch; when a preflight abort reaches it, the caller supplies the
-    // deterministic reason and the run_incomplete warning names the run instead.
-    let no_data = results.len == 0;
-    if no_data {
-        let code: const u8[:] = if reason.len > 0 {
-            "run_incomplete"
-        } else {
-            "no_provider_data"
-        };
-        let message: const u8[:] = if reason.len > 0 {
-            reason
-        } else {
-            "coverage produced no provider data"
-        };
-        push_warning(buffers, code, "", message);
-        report.warnings = buffers.warnings;
-    }
-    // A target skipped by fail-fast (or by a prior fatal target) produced no coverage data.
-    // It stays out of targets[] per the per-target rule; the report is marked incomplete
-    // instead of pretending the selected set completed.
-    report.incomplete = report.incomplete || collector.failure || incomplete_run || no_data;
+    var report = merge_report(collector, results, buffers, incomplete_run, reason);
     for warning in report.warnings {
         warn_mapping(warning);
     }
@@ -192,15 +211,7 @@ fn finish_report(collector: Collector&, test_status: i32, incomplete_run: bool =
     if rendered == Error.None {
         written = publish_report(collector, bytes[..]);
     }
-    let failed = collector.failure || no_data || buffers.error != Error.None
-        || rendered != Error.None || !written;
-    if buffers.error != Error.None {
-        warn_failure("report", "coverage merge failed");
-    } else if rendered != Error.None {
-        warn_failure("report", "cannot render the coverage report");
-    } else if !written {
-        warn_failure("report", "cannot write the coverage report");
-    }
+    let failed = report_failed(collector, buffers, results.len, rendered, written);
     // Strict mode turns coverage errors into status 2. A genuine cancellation keeps its
     // 128+signal status: a coverage gate must never turn a signal into a plain failure.
     completion.status = if failed && collector.config.strict && test_status < 128 {

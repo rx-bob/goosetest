@@ -10,7 +10,7 @@ import test_support.filesystem;
 import test_support.selfhost;
 
 fn test_adapter(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "adapter");
     filesystem_support::write(root, "data", "abc");
     filesystem_support::write(root, "empty", "");
@@ -44,7 +44,7 @@ fn test_adapter(outer: goosetest::Test&) {
 }
 
 fn test_replacement(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "replacement");
     filesystem_support::write(root, "source.goose", "original");
     filesystem_support::write(root, "outside", "must not be read");

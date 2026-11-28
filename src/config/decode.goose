@@ -132,7 +132,7 @@ fn target_fields(configuration: Configuration&, tokens: JsonToken[>..]&, object:
             h: "mirror"
         }) {
         configuration.error = "invalid or unknown target field";
-        if (tokens[object].kind != JsonKind.Object) {
+        if tokens[object].kind != JsonKind.Object {
             configuration.field = "targets";
         }
         return TargetFields {

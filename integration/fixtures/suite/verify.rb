@@ -14,11 +14,9 @@ Dir.mktmpdir('goosetest-suite-') do |temporary|
   %w[a b c].each do |name|
     (project / "src/#{name}.goose").write_text("namespace #{name};\n")
   end
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"#{repo}\";\nimport goosetest_generated.runner;\n" \
-    "import os;\nfn main() { exit(goosetest_generated::run_all()); }\n"
-  )
-  env = environment('GOOSE_HOME' => (project / 'cache').to_s)
+  # No authored root: the runtime package is named explicitly for an out-of-tree project.
+  env = environment('GOOSE_HOME' => (project / 'cache').to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
   template = <<~GOOSE
     // Suite hooks surround every selected case, without sharing a fixture.
     namespace a_test;
@@ -105,8 +103,16 @@ Dir.mktmpdir('goosetest-suite-') do |temporary|
     case_rows = output.lines.map(&:chomp)
                       .select { |line| line.start_with?('PASS ', 'FAIL ', 'SKIP ', 'ERROR ') }
     assert_equal(4, case_rows.length, "case rows for #{mode}")
-    generated = project / 'goosetest_generated'
-    check_generated_style(generated, repo)
+    # The single retained buffer must still satisfy the generated-source style budget.
+    keep = run_capture([cli, 'test', '--project', project, '--keep-generated'], env: env,
+                       timeout: 120)
+    assert(keep.stderr.include?('.goosetest_runner.goose'.b), 'missing keep-generated notice',
+           keep.stderr)
+    style_root = project / 'generated-style'
+    style_root.mkdir(parents: true)
+    copy_file(project / '.goosetest_runner.goose', style_root / '.goosetest_runner.goose')
+    check_generated_style(style_root, repo)
+    (project / '.goosetest_runner.goose').unlink
   end
 
   # Incomplete setup still reaches the last wrapper across a dispatch boundary.

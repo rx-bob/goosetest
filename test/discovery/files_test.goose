@@ -14,7 +14,7 @@ import test_support.filesystem;
 import test_support.selfhost;
 
 fn test_empty_and_optional(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "empty");
     filesystem_support::with_inventory() {
         inventory =>
@@ -40,7 +40,7 @@ fn test_empty_and_optional(outer: goosetest::Test&) {
 }
 
 fn test_owned_content(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "owned");
     filesystem_support::directory(root, "src/nested");
     filesystem_support::write(root, "src/nested/first.goose", "// first");
@@ -66,7 +66,7 @@ fn scan_temporary_path(inventory: discovery::Inventory&, root: u8[:]) {
 }
 
 fn test_missing_roots(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = str(parent, "/missing");
     assert(make_dir(root));
     expect_error(root, discovery::Error.MissingRoot, "src");
@@ -77,7 +77,7 @@ fn test_missing_roots(outer: goosetest::Test&) {
 }
 
 fn test_invalid_paths(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let names: const u8[:][5] = ["bad-name.goose", "if.goose", "line\nbreak.goose", ".goose", "a\\b.goose"];
     for name,
     index in names {
@@ -91,7 +91,7 @@ fn test_invalid_paths(outer: goosetest::Test&) {
 }
 
 fn test_links(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let root = filesystem_support::project(parent, "cycle");
     assert(filesystem_support::symlink("../src", str(root, "/src/cycle")) == 0);
     expect_error(root, discovery::Error.Symlink, "src/cycle");
@@ -105,7 +105,7 @@ fn test_links(outer: goosetest::Test&) {
 }
 
 fn test_unreadable(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     assert(filesystem_support::unprivileged() != 0);
     let root = filesystem_support::project(parent, "unreadable_file");
     filesystem_support::write(root, "src/locked.goose", "denied");
@@ -167,7 +167,7 @@ fn test_directory_read_error(outer: goosetest::Test&) {
 }
 
 fn test_configured_exclusions_helpers(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "configured_roots");
+    let root = filesystem_support::project(selfhost::scratch(outer), "configured_roots");
     filesystem_support::directory(root, "tests");
     filesystem_support::directory(root, "tests/request");
     filesystem_support::directory(root, "tests/request/rejections");
@@ -235,7 +235,7 @@ fn test_configured_exclusions_helpers(outer: goosetest::Test&) {
 }
 
 fn test_configured_bad_suite_missing_root(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "configured_bad_suite");
+    let root = filesystem_support::project(selfhost::scratch(outer), "configured_bad_suite");
     filesystem_support::directory(root, "tests");
     filesystem_support::directory(root, "tests/unit");
     filesystem_support::write(root, "tests/unit/broken_test.goose", "namespace broken;");
@@ -286,7 +286,7 @@ fn test_configured_bad_suite_missing_root(outer: goosetest::Test&) {
 
 fn test_configured_unreadable_suite(outer: goosetest::Test&) {
     assert(filesystem_support::unprivileged() != 0);
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "configured_unreadable");
+    let root = filesystem_support::project(selfhost::scratch(outer), "configured_unreadable");
     filesystem_support::directory(root, "tests");
     filesystem_support::write(root, "tests/locked_test.goose", "namespace locked;");
     let file = str(root, "/tests/locked_test.goose");
@@ -312,7 +312,7 @@ fn test_configured_unreadable_suite(outer: goosetest::Test&) {
 }
 
 fn test_limits(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let empty = filesystem_support::project(parent, "exact_empty");
     let exact = discovery::Limits {
         max_entries: 2,
@@ -402,7 +402,7 @@ fn verify(root: u8[:], limits: discovery::Limits, expected: discovery::Error, pa
 }
 
 fn test_large_trees(outer: goosetest::Test&) {
-    let parent = selfhost_support::scratch(outer);
+    let parent = selfhost::scratch(outer);
     let forward = make_large(parent, "forward", false);
     let reverse = make_large(parent, "reverse", true);
     verify_order(forward);

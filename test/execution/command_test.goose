@@ -160,7 +160,7 @@ fn count_line(text: const u8[:], expected: const u8[:]) -> i64 {
 }
 
 fn project(outer: goosetest::Test&, name: const u8[:]) -> u8[>..] {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let path = str(scratch, "/", name);
     assert(make_dir(path));
     let workspace = str(scratch, "/workspace");
@@ -287,7 +287,7 @@ fn test_stage_and_unlink_pair(outer: goosetest::Test&) {
 fn test_build_unlinks_before_execution(outer: goosetest::Test&) {
     let project_path = project(outer, "ordering");
     let workspace_path = workspace(project_path[..]);
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let log = str(scratch, "/ordering.log");
     let completion = str(project_path, "/completion");
     let compiler = compile_tools(scratch[..], project_path[..], log[..], completion[..], 0);
@@ -329,7 +329,7 @@ fn build_into(options: arguments::Options&, execution: command::Execution) -> co
 fn test_compile_failure_cleanup(outer: goosetest::Test&) {
     let project_path = project(outer, "compile_failure");
     let workspace_path = workspace(project_path[..]);
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let log = str(scratch, "/failure.log");
     let compiler = failing_compiler(scratch[..], log[..]);
     var project_buf: u8[>..] = [];
@@ -353,7 +353,7 @@ fn test_compile_failure_cleanup(outer: goosetest::Test&) {
 fn test_keep_generated_retains_pair(outer: goosetest::Test&) {
     let project_path = project(outer, "keep_generated");
     let workspace_path = workspace(project_path[..]);
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let log = str(scratch, "/keep.log");
     let compiler = failing_compiler(scratch[..], log[..]);
     var project_buf: u8[>..] = [];
@@ -378,7 +378,7 @@ fn test_keep_generated_retains_pair(outer: goosetest::Test&) {
 fn test_missing_completion_is_incomplete(outer: goosetest::Test&) {
     let project_path = project(outer, "missing_completion");
     let workspace_path = workspace(project_path[..]);
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let log = str(scratch, "/completion.log");
     // The runner writes a sibling record, so the expected cache path stays missing.
     let written = str(project_path, "/runner-completion");
@@ -404,7 +404,7 @@ fn test_missing_completion_is_incomplete(outer: goosetest::Test&) {
 fn test_build_sidecar_does_not_leak_between_targets(outer: goosetest::Test&) {
     let project_path = project(outer, "sidecar_isolation");
     let workspace_path = workspace(project_path[..]);
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let log = str(scratch, "/isolation.log");
     let completion = str(project_path, "/completion");
     let compiler = compile_tools(scratch[..], project_path[..], log[..], completion[..], 0);

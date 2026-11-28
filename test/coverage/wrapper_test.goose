@@ -75,7 +75,7 @@ fn test_link_includes_shim(outer: goosetest::Test&) {
 }
 
 fn test_shim_template(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let path = str(scratch, "/exit.c");
     assert(coverage_wrapper::write_shim(path, coverage_wrapper::Provider.Llvm));
     var llvm: u8[>..] = [];
@@ -90,7 +90,7 @@ fn test_shim_template(outer: goosetest::Test&) {
 }
 
 fn test_log_paths(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let source = str(scratch, "/a.c");
     let ignored = str(scratch, "/b.txt");
     assert(write_file(source, "int value;\n"));

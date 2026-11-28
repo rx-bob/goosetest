@@ -91,6 +91,14 @@ fn consume(options: Options&, value: u8[:]) {
         consume_value(options, value);
         return;
     }
+    if value == "list" || value == "check-mirror" || value == "test" {
+        consume_command(options, value);
+        return;
+    }
+    consume_option(options, value);
+}
+
+fn consume_option(options: Options&, value: u8[:]) {
     if value == "--project" {
         expect_value(options, Pending.Project, options.project_seen);
         options.project_seen = true;
@@ -152,8 +160,6 @@ fn consume(options: Options&, value: u8[:]) {
             options.error = "--help may occur only once";
         }
         options.help = true;
-    } else if value == "list" || value == "check-mirror" || value == "test" {
-        consume_command(options, value);
     } else {
         options.error = "unknown argument; supported commands are list, check-mirror and test";
     }
@@ -427,7 +433,7 @@ check-mirror  Validate full layout and declarations; report file correspondence.
 --profile debug|optimized      Compiler profile for test; default debug.
 --cache-root PATH              Test workspace cache base; default GOOSETEST_CACHE or user cache.
 --offline                      Test only: do not fetch missing compiler dependencies.
-The cache base must be absolute; relative and empty values are rejected.
+The cache base must be absolute; the per-project key is sha256(realpath(project)).
 --compile-timeout-seconds N     Compilation deadline; default 120 seconds.
 --run-timeout-seconds N         Execution deadline; default 120 seconds.
 Timeouts accept integers 1 through 86400; termination grace is 1 second.

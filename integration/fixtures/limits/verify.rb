@@ -33,13 +33,12 @@ def goose_literal(chunk)
   end
 end
 
-def wrapper_identity(path)
-  source = path.read_text
-  %w[source_path source_namespace source_function].map do |name|
-    match = source.match(/fn #{Regexp.escape(name)}\(\).*?\n\}/m)
-    assert(match, 'wrapper declaration missing', [path, name])
-    chunks = match[0].scan(/text\.append\(("(?:[^"\\]|\\.)*")\);/m).flatten
-    chunks.map { |chunk| goose_literal(chunk) }.join
+def source_identity(source, index)
+  %w[path namespace function].map do |name|
+    pattern = /fn gt_source_#{index}_#{name}\(\) -> u8\[>\.\.\] \{\n\s*var text: u8\[>\.\.\] = \[\];\n\s*text\.append\(("(?:[^"\\]|\\.)*")\);/m
+    match = source.match(pattern)
+    assert(match, 'generator literal missing', [index, name])
+    goose_literal(match[1])
   end.join('::')
 end
 
@@ -48,11 +47,6 @@ Dir.mktmpdir('goosetest-limits-') do |temporary|
   project = work / 'large consumer'
   (project / 'src').mkdir(parents: true)
   (project / 'test').mkdir
-  (work / 'package').symlink_to(repo)
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"../package\";\nimport goosetest_generated.runner;\n" \
-    "fn main() { exit(goosetest_generated::run_all()); }\n"
-  )
   expected = []
   expected_listing = []
   129.times do |index|
@@ -74,7 +68,10 @@ Dir.mktmpdir('goosetest-limits-') do |temporary|
   assert_equal(129, (project / 'src').glob('*.goose').length, 'source file count')
   assert_equal(129, (project / 'test').glob('*.goose').length, 'test file count')
 
-  env = environment('GOOSE_HOME' => (work / 'cache').to_s)
+  cache = work / 'workspace'
+  env = environment('GOOSE_HOME' => (work / 'cache').to_s,
+                    'GOOSETEST_CACHE' => cache.to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
   listing = call_cli(cli, ['list', '--project', project], work, env)
   assert(listing.stderr.empty?, 'listing wrote stderr', listing.stderr)
   assert_equal(expected_listing + ['321 discovered cases: 321 executable, 0 disabled'],
@@ -91,16 +88,26 @@ Dir.mktmpdir('goosetest-limits-') do |temporary|
   RUBY
   compiler.chmod(0o700)
 
-  result = call_cli(cli, ['test', '--project', project, '--compiler', compiler], work, env)
+  result = call_cli(cli, ['test', '--project', project, '--compiler', compiler,
+                          '--keep-generated'], work, env)
   invocation = JSON.parse(log.read_text)
-  assert_equal(['build', 'goosetest_root.goose', '-O0', '--debug', '-o',
-                './goosetest_generated/tests'], invocation, 'compiler invocation')
+  assert_equal('build', invocation[0], 'compiler invocation verb')
+  assert_equal('.goosetest_runner.goose', invocation[1], 'ephemeral root is the compiler entry')
+  assert_equal((cache / Digest::SHA256.hexdigest(project.realpath.to_s) / 'default/tests').to_s,
+               invocation[invocation.index('-o') + 1], 'out-of-tree binary path')
+  assert_includes(invocation, '-O0')
+  assert_includes(invocation, '--debug')
   passed = result.stdout.scan(/^PASS (\S+) \(/).flatten
   assert_equal(expected, passed, 'passing identity order')
   assert_includes(result.stdout, 'Cases: 321 passed, 0 failed, 0 skipped, 0 errors, 0 not run'.b)
-  generated = project / 'goosetest_generated'
-  wrappers = generated.glob('case_*.goose').sort_by { |path| path.basename.to_s[5..].to_i }
-  assert_equal(expected, wrappers.map { |path| wrapper_identity(path) }, 'wrapper identities')
+  runner = project / '.goosetest_runner.goose'
+  assert(runner.file?, 'keep-generated did not retain the runner')
+  source = runner.read_bytes.force_encoding('UTF-8')
+  helpers = source.scan(/^fn gt_case_(\d+)\(/).flatten.map(&:to_i)
+  assert_equal((0...expected.length).to_a, helpers, 'one helper per case in manifest order')
+  assert_equal(expected, (0...expected.length).map { |index| source_identity(source, index) },
+               'generated source identities')
+  runner.unlink
 
   log.unlink
   oversized = project / 'src/module_000.goose'

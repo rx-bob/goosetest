@@ -7,9 +7,21 @@ require_relative '../support'
 cli = Pathname.new(ARGV.fetch(0)).expand_path
 repo = Pathname.new(__dir__).parent.parent.parent
 
+# The compiled binary and completion record live in the out-of-tree workspace cache.
+def workspace_of(base, project)
+  base / Digest::SHA256.hexdigest(project.realpath.to_s)
+end
+
+def clean_project?(root)
+  !(root / '.goosetest_runner.goose').exist? && !(root / '.goosetest_runner.build').exist?
+end
+
 Dir.mktmpdir('goosetest-execution-') do |temporary|
   work = Pathname.new(temporary)
-  env = environment('GOOSE_HOME' => (work / 'cache').to_s)
+  # One explicit cache base keeps the workspace key stable for every project the fixture
+  # creates, and keeps the cache out of the checkout and the user cache.
+  cache = work / 'workspace'
+  env = environment('GOOSE_HOME' => (work / 'cache').to_s, 'GOOSETEST_CACHE' => cache.to_s)
 
   project = lambda do |name, body = 't.assert_true(true);', second = ''|
     root = work / "#{name} with spaces"
@@ -19,10 +31,6 @@ Dir.mktmpdir('goosetest-execution-') do |temporary|
     (root / 'test/a_test.goose').write_text(
       "namespace a_test;\nimport goosetest;\nimport os;\n" \
       "fn test_first(t: goosetest::Test&) { #{body} }\n#{second}"
-    )
-    (root / 'goosetest_root.goose').write_text(
-      "import goosetest from \"#{repo}\";\nimport goosetest_generated.runner;\n" \
-      "import os;\nfn main() { exit(goosetest_generated::run_all()); }\n"
     )
     root
   end
@@ -49,7 +57,8 @@ Dir.mktmpdir('goosetest-execution-') do |temporary|
     'fn test_broken(t: goosetest::Test&) { missing(); }'
   )
   run_case.call(good, 2, 'compilation'.b)
-  assert(!(good / 'goosetest_generated/tests').exist?)
+  assert(!(workspace_of(cache, good) / 'default/tests').exist?,
+         'failed compilation kept a cached binary')
 
   failed = project.call('assertion', 't.assert_eq(1, 2); print("NEVER");',
                         'fn test_second(t: goosetest::Test&) { print("FOLLOWING"); }' + "\n")
@@ -69,7 +78,7 @@ Dir.mktmpdir('goosetest-execution-') do |temporary|
   bad = project.call('audit')
   (bad / 'src/missing.goose').write_text("namespace missing;\n")
   run_case.call(bad, 2, 'no tests executed'.b)
-  assert(!(bad / 'goosetest_generated').exist?)
+  assert(clean_project?(bad), 'failed audit wrote project files')
 
   empty = project.call('empty')
   (empty / 'test/a_test.goose').unlink
@@ -82,7 +91,7 @@ Dir.mktmpdir('goosetest-execution-') do |temporary|
   )
   (oversized / 'test/a_test.goose').write_text(text)
   run_case.call(oversized, 2, 'generation'.b)
-  assert(!(oversized / 'goosetest_generated').exist?)
+  assert(clean_project?(oversized), 'failed generation wrote project files')
 
   %w[debug optimized].each do |profile|
     run_case.call(project.call("missing compiler #{profile}"), 2, 'compilation'.b,
@@ -128,7 +137,7 @@ Dir.mktmpdir('goosetest-execution-') do |temporary|
                cancel ? '30' : '1']
     else
       copy_file(fixture, root / 'process_tree.c')
-      (root / 'goosetest_root.build').write_text('c_sources = ["process_tree.c"];' + "\n")
+      (root / 'main.build').write_text('c_sources = ["process_tree.c"];' + "\n")
       (root / 'test/a_test.goose').write_text(
         "namespace a_test;\nimport goosetest;\n" \
         "extern \"gt_pipeline_wait\" fn wait_tree();\n" \

@@ -145,7 +145,7 @@ fn export_probe(scenario: ExportCase, parse: coverage::GcovParseBuffers&,
 }
 
 fn test_export_pairs(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = export_project(root[..]);
     filesystem_support::directory(project, "profiles/nested");
     filesystem_support::write(project, "profiles/tests-run.gcda", "profile");
@@ -190,7 +190,7 @@ fn test_export_pairs(outer: goosetest::Test&) {
 }
 
 fn test_export_missing_object(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = export_project(root[..]);
     filesystem_support::write(project, "profiles/tests-run.gcda", "profile");
     let tool = export_tool(root[..], "gcov-16", "unused");
@@ -218,7 +218,7 @@ fn test_export_missing_object(outer: goosetest::Test&) {
 }
 
 fn test_export_rejections(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = export_project(root[..]);
     filesystem_support::write(project, "profiles/tests-run.gcda", "profile");
     var spans: coverage::GcovSymbolSpan[>..] = [];
@@ -257,7 +257,7 @@ fn test_export_rejections(outer: goosetest::Test&) {
 }
 
 fn test_export_failure(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = export_project(root[..]);
     filesystem_support::write(project, "profiles/tests-run.gcda", "profile");
     filesystem_support::write(project, "objects/tests-run.gcno", "object");
@@ -320,7 +320,7 @@ fn export_large_object(project: const u8[:], size: i64) -> bool {
 }
 
 fn test_export_large_object(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = export_project(root[..]);
     filesystem_support::write(project, "profiles/large.gcda", "profile");
     assert(export_large_object(project[..], 5242880));
@@ -355,7 +355,7 @@ fn test_export_large_object(outer: goosetest::Test&) {
 }
 
 fn test_export_partial(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = export_project(root[..]);
     filesystem_support::write(project, "profiles/first.gcda", "profile");
     filesystem_support::write(project, "profiles/second.gcda", "profile");
@@ -378,7 +378,7 @@ fn test_export_partial(outer: goosetest::Test&) {
 }
 
 fn test_export_deadline(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = export_project(root[..]);
     filesystem_support::write(project, "profiles/first.gcda", "profile");
     filesystem_support::write(project, "profiles/second.gcda", "profile");

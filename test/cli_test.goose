@@ -31,7 +31,13 @@ fn test_help_without_project(outer: goosetest::Test&) {
 
 let ENTRY: const u8[:] = ".goosetest_runner.goose";
 let SIDECAR: const u8[:] = ".goosetest_runner.build";
-let TEST_SOURCE: const u8[:] = "namespace a_test;\n\nimport goosetest;\n\nfn test_ok(t: goosetest::Test&) {\n    t.assert_true(true);\n}\n";
+
+fn passing_source() -> u8[>..] {
+    var source: u8[>..] = [];
+    source.append("namespace a_test;\n\nimport goosetest;\n\n");
+    source.append("fn test_ok(t: goosetest::Test&) {\n    t.assert_true(true);\n}\n");
+    return source;
+}
 
 fn script(path: const u8[:], source: u8[>..]&) {
     assert(write_file(path, source[..]));
@@ -73,7 +79,7 @@ fn count_line(text: const u8[:], expected: const u8[:]) -> i64 {
 // entry, no root facade and no generated tree.
 fn fixture(outer: goosetest::Test&, name: const u8[:], tests: const u8[:],
     source: const u8[:]) -> u8[>..] {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let root = str(scratch, "/", name);
     assert(make_dir(root));
     assert(make_dir(str(root, "/runtime")));
@@ -150,7 +156,7 @@ fn clean_project(project: const u8[:]) -> bool {
     if file_exists(str(project, "/", SIDECAR)) {
         return false;
     }
-    return !is_dir(str(project, "/goosetest_generated"));
+    return !file_exists(str(project, "/.goosetest_runner.tmp"));
 }
 
 fn configured(project: const u8[:], build: const u8[:]) {
@@ -165,7 +171,7 @@ fn configured(project: const u8[:], build: const u8[:]) {
 }
 
 fn test_passing_run_leaves_no_generated_state(outer: goosetest::Test&) {
-    let root = fixture(outer, "passing", "test", TEST_SOURCE);
+    let root = fixture(outer, "passing", "test", passing_source()[..]);
     let log = str(root, "/calls.log");
     let runner = runner_script(root[..], 0);
     let compiler = compiler_script(root[..], root[..], log[..], runner[..]);
@@ -178,7 +184,7 @@ fn test_passing_run_leaves_no_generated_state(outer: goosetest::Test&) {
 }
 
 fn test_assertion_failure_status_and_clean_repo(outer: goosetest::Test&) {
-    let root = fixture(outer, "assertion", "test", TEST_SOURCE);
+    let root = fixture(outer, "assertion", "test", passing_source()[..]);
     let log = str(root, "/calls.log");
     let runner = runner_script(root[..], 1);
     let compiler = compiler_script(root[..], root[..], log[..], runner[..]);
@@ -188,7 +194,7 @@ fn test_assertion_failure_status_and_clean_repo(outer: goosetest::Test&) {
 }
 
 fn test_compile_failure_status_and_clean_repo(outer: goosetest::Test&) {
-    let root = fixture(outer, "compile", "test", TEST_SOURCE);
+    let root = fixture(outer, "compile", "test", passing_source()[..]);
     let log = str(root, "/calls.log");
     let compiler = failing_compiler(root[..], log[..]);
     configured(root[..], "");
@@ -197,7 +203,7 @@ fn test_compile_failure_status_and_clean_repo(outer: goosetest::Test&) {
 }
 
 fn test_keep_generated_retains_runner(outer: goosetest::Test&) {
-    let root = fixture(outer, "keep", "test", TEST_SOURCE);
+    let root = fixture(outer, "keep", "test", passing_source()[..]);
     let log = str(root, "/calls.log");
     let compiler = failing_compiler(root[..], log[..]);
     configured(root[..], "");
@@ -206,7 +212,7 @@ fn test_keep_generated_retains_runner(outer: goosetest::Test&) {
 }
 
 fn test_preflight_failure_leaves_no_ephemeral_files(outer: goosetest::Test&) {
-    let root = fixture(outer, "preflight", "test", TEST_SOURCE);
+    let root = fixture(outer, "preflight", "test", passing_source()[..]);
     let log = str(root, "/calls.log");
     let runner = runner_script(root[..], 0);
     let compiler = compiler_script(root[..], root[..], log[..], runner[..]);
@@ -218,10 +224,10 @@ fn test_preflight_failure_leaves_no_ephemeral_files(outer: goosetest::Test&) {
 
 // A pure-Goose target after a native target never links the previous sidecar.
 fn test_multi_target_sidecar_isolation(outer: goosetest::Test&) {
-    let root = fixture(outer, "isolation", "test/alpha", TEST_SOURCE);
+    let root = fixture(outer, "isolation", "test/alpha", passing_source()[..]);
     let beta = str(root, "/test/beta");
     assert(make_dir(beta[..]));
-    assert(write_file(str(beta, "/a_test.goose"), TEST_SOURCE));
+    assert(write_file(str(beta, "/a_test.goose"), passing_source()[..]));
     assert(write_file(str(root, "/alpha.build"), "c_sources = [];\n"));
     let log = str(root, "/calls.log");
     let runner = runner_script(root[..], 0);

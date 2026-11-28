@@ -53,7 +53,7 @@ fn fixture_path(root: const u8[:], text: const u8[:]) -> u8[>..] {
 }
 
 fn test_header_entry_skipped(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let fixture = gcov_fixture();
     let path = fixture_path(root[..], fixture[..]);
     var spans: coverage::GcovSymbolSpan[>..] = [];
@@ -87,7 +87,7 @@ fn test_header_entry_skipped(outer: goosetest::Test&) {
 }
 
 fn test_unattributed_functions_skipped(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let early = fixture_path(root[..], str(
         "{\"format_version\": \"2\", \"files\": [{\"functions\": ",
         "[{\"name\": \"loose_g1\", \"execution_count\": 5}], ",
@@ -118,7 +118,7 @@ fn test_unattributed_functions_skipped(outer: goosetest::Test&) {
 }
 
 fn test_absolute_entry_matched(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = fixture_path(root[..], str(
         "{\"format_version\": \"2\", \"files\": [{\"file\": \"/usr/include/unistd.h\", ",
         "\"functions\": [{\"name\": \"header_exit_g1\", \"execution_count\": 1}]}, ",
@@ -138,7 +138,7 @@ fn test_absolute_entry_matched(outer: goosetest::Test&) {
 }
 
 fn test_parse_limits(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let fixture = gcov_fixture();
     let path = fixture_path(root[..], fixture[..]);
 
@@ -185,7 +185,7 @@ fn test_parse_limits(outer: goosetest::Test&) {
 }
 
 fn test_parse_record_limits(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let fixture = gcov_fixture();
     let path = fixture_path(root[..], fixture[..]);
     var symbol_spans: coverage::GcovSymbolSpan[>..] = [];

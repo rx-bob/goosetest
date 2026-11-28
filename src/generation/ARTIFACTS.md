@@ -94,7 +94,10 @@ results by project code.
 `coverage::prepare` receives the workspace, the target, the runner path, and the
 cached binary. It places `child_root` at
 `<workspace>/coverage/<target>/<profile>/`, `object_root` at `<workspace>`, and
-`tool_binary` at `<workspace>/<target>/tests`. The compiled-file inventory excludes
+`tool_binary` at `<workspace>/<target>/tests`. Because the binary and its
+`.gcno` files sit one level down in `<workspace>/<target>/`, the object scan reads
+exactly one level below `object_root`; a deeper or shallower scan drops the program
+units and reports only the runtime. The compiled-file inventory excludes
 `.goosetest_runner.goose` from the production denominator, and the symbol mapping
 filters generated `gt_*` helpers, so the report counts authored code only.
 
@@ -111,20 +114,9 @@ assertion failure, and compile failure, sentinel protection for
 pre-existing non-sentinel files, symlinks and hardlinks, `--keep-generated`
 retention and reporting, stale reclaim after a simulated kill, signal cleanup,
 out-of-tree binaries and completion records, concurrent invocation, and stale
-executable prevention.
-
-Run the native contract harness with a parent-owned empty temporary directory:
-
-```sh
-clang -Wall -Wextra -Werror native/staging.c native/process.c \
-    integration/fixtures/artifacts/native_test.c -o /tmp/goosetest-artifacts-native
-ruby -rtmpdir -e '
-Dir.mktmpdir("goosetest-native-artifacts-") { |project|
-  abort "native staging failed" unless system("/tmp/goosetest-artifacts-native", project)
-}'
-```
-
-It checks workspace base precedence, project-hash stability, `0700` creation and
-symlink refusal, lock contention and release, sentinel refusal and reclaim, atomic
-replacement through a temporary file and rename, temporary-file recovery,
-completion-byte validation, and unchanged user files.
+executable prevention. The workspace base precedence, project-hash stability,
+`0700` creation and symlink refusal, lock contention and release, sentinel refusal
+and reclaim, atomic replacement through a temporary file and rename, and
+completion-byte validation are covered by `test/platform/staging_test.goose` and
+that same process-level verifier; the retired single-translation-unit native
+harness is gone.

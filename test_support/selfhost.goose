@@ -1,5 +1,5 @@
 // Owned scratch space and native process fixture for the generated self-host suite.
-namespace selfhost_support;
+namespace selfhost;
 
 import os;
 import std;

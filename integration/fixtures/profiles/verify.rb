@@ -8,6 +8,7 @@ cli = Pathname.new(ARGV.fetch(0)).expand_path
 repo = Pathname.new(__dir__).parent.parent.parent
 real_goose = which('goose') or raise FixtureSupport::Failure, 'goose not found'
 CALLER_HOME = '/caller Goose cache ;$(literal)'
+RUNNER = '.goosetest_runner.goose'
 
 def run_fixture(cli, args, cwd, env, status = 0)
   args = [*args, '--no-coverage'] if args.first == 'test'
@@ -17,6 +18,8 @@ def run_fixture(cli, args, cwd, env, status = 0)
   result
 end
 
+# Zero-root projects: the native sidecar is mirrored from main.build for a legacy layout and
+# named explicitly for a configured target.
 def make_project(path, package_link, configured = false)
   test_root = configured ? 'tests' : 'test'
   path.mkdir(parents: true)
@@ -34,24 +37,18 @@ def make_project(path, package_link, configured = false)
     "namespace value;\nfn answer() -> i64 { return 42; }\n"
   )
   if configured
-    entry = 'goosetest_core.goose'
-    generated_import = 'goosetest_generated.core.runner'
     (path / 'goosetest.json').write_text(json_dump(
       'version' => 1,
-      'targets' => [{ 'name' => 'core', 'entry' => entry,
+      'packages' => { 'goosetest' => package_link },
+      'targets' => [{ 'name' => 'core', 'build' => 'goosetest_core.build',
                       'tests' => [{ 'path' => test_root, 'kind' => 'unit' }] }]
     ))
+    (path / 'goosetest_core.build').write_text('c_sources = ["native/profile.c"];' + "\n")
   else
-    entry = 'goosetest_root.goose'
-    generated_import = 'goosetest_generated.runner'
+    (path / 'main.goose').write_text("import goosetest from \"#{package_link}\";\n")
+    (path / 'main.build').write_text('c_sources = ["native/profile.c"];' + "\n")
   end
-  root = "import goosetest from \"#{package_link}\";\nimport #{generated_import};\n" \
-         "fn main() { exit(goosetest_generated::run_all()); }\n"
-  (path / entry).write_text(root)
-  (path / (entry.delete_suffix('.goose') + '.build')).write_text(
-    'c_sources = ["native/profile.c"];' + "\n"
-  )
-  [entry, test_root]
+  test_root
 end
 
 def write_case(project, test_root, expected_mode, empty_home = false)
@@ -127,6 +124,18 @@ def write_recovery_cases(project, expected_mode)
   GOOSE
 end
 
+# The per-project workspace key is sha256(realpath(project)) under the resolved cache base.
+def workspace(base, project)
+  base / Digest::SHA256.hexdigest(project.realpath.to_s)
+end
+
+def compiler_argv(project, base, target, optimize, debug, offline: false)
+  argv = ['build', RUNNER, optimize]
+  argv << debug unless debug.nil?
+  argv << '--offline' if offline
+  argv + ['-o', (workspace(base, project) / target / 'tests').to_s]
+end
+
 def compiler_record(log, label)
   value = JSON.parse(log.read_text)
   assert_equal(label, value['argv'], 'compiler argv')
@@ -136,9 +145,9 @@ end
 
 Dir.mktmpdir('goosetest-profile-') do |temporary|
   work = Pathname.new(temporary).realpath
-  (work / 'package').symlink_to(repo)
+  # The locator refuses symlinked package directories, so declare the checkout itself.
   project = work / 'consumer space ;$(literal)'
-  entry, test_root = make_project(project, '../package')
+  test_root = make_project(project, repo.to_s)
   log = work / 'compiler.json'
   compiler = project / 'goose-profile-proxy'
   compiler.write_text(<<~RUBY)
@@ -149,60 +158,60 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
     exec(#{real_goose.dump}, *ARGV)
   RUBY
   compiler.chmod(0o700)
-  env = environment('GOOSE_HOME' => CALLER_HOME)
+  default_cache = work / 'default cache ;$(literal)'
+  env = environment('GOOSE_HOME' => CALLER_HOME, 'GOOSETEST_CACHE' => default_cache.to_s)
   absolute_cache = work / 'explicit cache ;$(literal)'
-  output = './goosetest_generated/tests'
   write_case(project, test_root, 0)
 
-  # Read-only discovery does not create the default compiler cache.
+  # Read-only discovery never creates the workspace cache.
   run_fixture(cli, ['list', '--project', project], work, env)
-  assert(!(project / 'goosetest_generated/cache').exist?)
+  assert(!workspace(default_cache, project).exist?)
   run_fixture(cli, ['check-mirror', '--project', project], work, env)
-  assert(!(project / 'goosetest_generated/cache').exist?)
+  assert(!workspace(default_cache, project).exist?)
 
-  # The same sidecar source compiles under both profiles in distinct GOOSE_HOME trees.
-  [['debug', 0], ['optimized', 1]].each do |profile, mode|
+  # The same sidecar source compiles under both profiles in distinct GOOSE_HOME partitions.
+  [['debug', 0, '-O0', '--debug'], ['optimized', 1, '-O2', nil]].each do |profile, mode, optimize, debug|
     write_case(project, test_root, mode)
-    argv = if profile == 'debug'
-             ['build', entry, '-O0', '--debug', '--offline', '-o', output]
-           else
-             ['build', entry, '-O2', '--offline', '-o', output]
-           end
     run_fixture(cli, ['test', '--project', project, '--profile', profile, '--offline',
                       '--cache-root', absolute_cache, '--compiler', compiler], work, env)
-    record = compiler_record(log, argv)
-    assert_equal((absolute_cache / 'default' / profile).to_s, record['home'],
-                 'profile cache home')
+    record = compiler_record(log,
+                             compiler_argv(project, absolute_cache, 'default', optimize, debug,
+                                           offline: true))
+    home = workspace(absolute_cache, project) / 'goose_home/default' / profile
+    assert_equal(home.to_s, record['home'], 'profile cache home')
     assert_equal(env['PATH'], record['path'], 'compiler PATH')
-    assert((absolute_cache / 'default' / profile).directory?)
+    assert(home.directory?)
+    assert(!(home.to_s.include?'-coverage'), 'plain profile used a coverage partition')
   end
 
-  # The default cache lives under the generated root but outside its source manifest.
+  # Without --cache-root the base comes from GOOSETEST_CACHE, never from the caller GOOSE_HOME.
   write_case(project, test_root, 0)
   run_fixture(cli, ['test', '--project', project, '--compiler', compiler], work, env)
-  default_cache = project / 'goosetest_generated/cache/default/debug'
-  record = compiler_record(log, ['build', entry, '-O0', '--debug', '-o', output])
-  assert_equal('./goosetest_generated/cache/default/debug', record['home'], 'default cache home')
-  assert(default_cache.directory?)
+  partition = workspace(default_cache, project) / 'goose_home/default/debug'
+  record = compiler_record(log, compiler_argv(project, default_cache, 'default', '-O0', '--debug'))
+  assert_equal(partition.to_s, record['home'], 'default cache home')
+  assert(partition.directory?)
   run_fixture(cli, ['list', '--project', project], work, env)
-  assert(default_cache.directory?)
-  (default_cache / 'owned-by-compiler-cache').write_text('keep')
+  assert(partition.directory?)
+  (partition / 'owned-by-compiler-cache').write_text('keep')
   write_case(project, test_root, 0)
   run_fixture(cli, ['test', '--project', project, '--compiler', compiler], work, env)
-  record = compiler_record(log, ['build', entry, '-O0', '--debug', '-o', output])
-  assert_equal('./goosetest_generated/cache/default/debug', record['home'])
-  assert_equal('keep', (default_cache / 'owned-by-compiler-cache').read_text)
+  record = compiler_record(log, compiler_argv(project, default_cache, 'default', '-O0', '--debug'))
+  assert_equal(partition.to_s, record['home'])
+  assert_equal('keep', (partition / 'owned-by-compiler-cache').read_text)
 
-  # Relative roots resolve from the project, and bare compiler names still use PATH.
-  relative_root = 'relative cache ;$(literal)'
-  project_env = env.merge('PATH' => project.to_s + File::PATH_SEPARATOR + env['PATH'])
+  # A relative base is rejected outright, and bare compiler names still resolve through PATH.
   write_case(project, test_root, 0)
-  run_fixture(cli, ['test', '--project', project, '--cache-root', relative_root,
+  relative_root = 'relative cache ;$(literal)'
+  rejected = run_fixture(cli, ['test', '--project', project, '--cache-root', relative_root,
+                               '--compiler', compiler], work, env, 2)
+  assert_includes(rejected.stderr, 'check --cache-root'.b)
+  assert(!(project / relative_root).exist?)
+  project_env = env.merge('PATH' => project.to_s + File::PATH_SEPARATOR + env['PATH'])
+  run_fixture(cli, ['test', '--project', project, '--cache-root', absolute_cache,
                     '--compiler', compiler.basename], work, project_env)
-  record = compiler_record(log, ['build', entry, '-O0', '--debug', '-o', output])
-  assert_equal('./' + relative_root + '/default/debug', record['home'], 'relative cache home')
-  assert_equal(project_env['PATH'], record['path'], 'relative compiler PATH')
-  assert((project / relative_root / 'default' / 'debug').directory?)
+  record = compiler_record(log, compiler_argv(project, absolute_cache, 'default', '-O0', '--debug'))
+  assert_equal(project_env['PATH'], record['path'], 'bare compiler PATH')
 
   # The launched test executable keeps the caller's absent or empty value.
   [nil, ''].each do |inherited|
@@ -215,14 +224,14 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
     end
     run_fixture(cli, ['test', '--project', project, '--profile', 'debug',
                       '--cache-root', absolute_cache, '--compiler', compiler], work, child_env)
-    record = compiler_record(log, ['build', entry, '-O0', '--debug', '-o', output])
-    assert_equal((absolute_cache / 'default' / 'debug').to_s, record['home'],
-                 'inherited home cache')
+    record = compiler_record(log, compiler_argv(project, absolute_cache, 'default', '-O0', '--debug'))
+    assert_equal((workspace(absolute_cache, project) / 'goose_home/default/debug').to_s,
+                 record['home'], 'inherited home cache')
   end
 
   # Configured target key is separate from legacy default, even with the same root/profile.
   configured = work / 'configured core'
-  core_entry, core_tests = make_project(configured, '../package', true)
+  core_tests = make_project(configured, repo.to_s, true)
   write_case(configured, core_tests, 0)
   configured_cache = work / 'shared cache'
   run_fixture(cli, ['list', '--project', configured], work, env)
@@ -232,14 +241,14 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
   assert(!configured_cache.exist?)
   run_fixture(cli, ['test', '--project', configured, '--cache-root', configured_cache,
                     '--compiler', compiler], work, env)
-  core_output = './goosetest_generated/core/tests'
-  record = compiler_record(log, ['build', core_entry, '-O0', '--debug', '-o', core_output])
-  assert_equal((configured_cache / 'core' / 'debug').to_s, record['home'], 'configured cache home')
-  assert((configured_cache / 'core' / 'debug').directory?)
-  assert(!(configured_cache / 'default').exist?)
+  record = compiler_record(log, compiler_argv(configured, configured_cache, 'core', '-O0', '--debug'))
+  core_home = workspace(configured_cache, configured) / 'goose_home/core/debug'
+  assert_equal(core_home.to_s, record['home'], 'configured cache home')
+  assert(core_home.directory?)
+  assert(!(workspace(configured_cache, configured) / 'goose_home/default').exist?)
 
   # Cache directories are compiler-owned: source regeneration never prunes them.
-  core_sentinel = configured_cache / 'core' / 'debug' / 'must-survive'
+  core_sentinel = core_home / 'must-survive'
   core_sentinel.write_text('keep')
   write_case(configured, core_tests, 0)
   run_fixture(cli, ['test', '--project', configured, '--cache-root', configured_cache,
@@ -247,12 +256,11 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
   assert_equal('keep', core_sentinel.read_text)
 
   # Offline compilation failure cannot execute or leave the previous test binary.
-  binary = configured / 'goosetest_generated/core/tests'
+  binary = workspace(configured_cache, configured) / 'core/tests'
   assert(binary.exist?)
-  (configured / core_entry).write_text(
-    "import not_a_real_offline_dependency;\n" \
-    "import goosetest_generated.core.runner;\n" \
-    "fn main() { exit(goosetest_generated::run_all()); }\n"
+  (configured / core_tests / 'value_test.goose').write_text(
+    "namespace value_test;\nimport goosetest;\nimport not_a_real_offline_dependency;\n" \
+    'fn test_profile(t: goosetest::Test&) { t.assert_true(true); }' + "\n"
   )
   failed = run_fixture(cli, ['test', '--project', configured, '--offline',
                              '--cache-root', configured_cache, '--compiler', compiler],
@@ -262,11 +270,10 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
 
   # The same recovery and hook contract must hold in debug and optimized C builds.
   recovery = work / 'recovery consumer'
-  recovery_entry, recovery_tests = make_project(recovery, '../package')
+  recovery_tests = make_project(recovery, repo.to_s)
   (recovery / 'src/disabled.goose').write_text("namespace disabled;\n")
   write_recovery_cases(recovery, 0)
   recovery_cache = work / 'recovery compiler cache'
-  recovery_output = './goosetest_generated/tests'
   case_ids = {
     'test/value_test.goose::value_test::test_case_a' => 'PASS',
     'test/value_test.goose::value_test::test_case_b' => 'FAIL',
@@ -276,15 +283,13 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
   }
   [['debug', 0, '-O0', '--debug'], ['optimized', 1, '-O2', nil]].each do |profile, mode, optimize, debug|
     write_recovery_cases(recovery, mode)
-    expected_argv = ['build', recovery_entry, optimize]
-    expected_argv << debug unless debug.nil?
-    expected_argv += ['-o', recovery_output]
+    expected_argv = compiler_argv(recovery, recovery_cache, 'default', optimize, debug)
     result = run_fixture(cli, ['test', '--project', recovery, '--profile', profile,
                                '--cache-root', recovery_cache, '--compiler', compiler],
                          work, env, 1)
     record = compiler_record(log, expected_argv)
-    assert_equal((recovery_cache / 'default' / profile).to_s, record['home'],
-                 'recovery cache home')
+    assert_equal((workspace(recovery_cache, recovery) / 'goose_home/default' / profile).to_s,
+                 record['home'], 'recovery cache home')
     reports = {}
     result.stdout.scan(/^(PASS|FAIL|SKIP|NOT RUN|ERROR) ([^ ]+) /).each do |status, identity|
       reports[identity.force_encoding('UTF-8')] = status
@@ -330,19 +335,18 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
   end
 
   fatal = work / 'fatal recovery consumer'
-  fatal_entry, fatal_tests = make_project(fatal, '../package')
+  fatal_tests = make_project(fatal, repo.to_s)
   write_case(fatal, fatal_tests, 0)
   (fatal / fatal_tests / 'value_test.goose').write_text(
     "namespace value_test;\nimport goosetest;\n" \
     'fn test_fatal(t: goosetest::Test&) { assert(false); }' + "\n"
   )
   fatal_cache = work / 'fatal compiler cache'
-  fatal_binary = fatal / 'goosetest_generated/tests'
-  fatal_completion = fatal / 'goosetest_generated/completion'
+  fatal_cache_workspace = workspace(fatal_cache, fatal) / 'default'
+  fatal_binary = fatal_cache_workspace / 'tests'
+  fatal_completion = fatal_cache_workspace / 'completion'
   [['debug', '-O0', '--debug'], ['optimized', '-O2', nil]].each do |profile, optimize, debug|
-    fatal_argv = ['build', fatal_entry, optimize]
-    fatal_argv << debug unless debug.nil?
-    fatal_argv += ['-o', recovery_output]
+    fatal_argv = compiler_argv(fatal, fatal_cache, 'default', optimize, debug)
     result = run_fixture(cli, ['test', '--project', fatal, '--profile', profile,
                                '--cache-root', fatal_cache, '--compiler', compiler],
                          work, env, 2)

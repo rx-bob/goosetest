@@ -55,7 +55,8 @@ fn test_literal_stays_lexical(outer: goosetest::Test&) {
                 index += 1;
             }
         } else {
-            assert(byte >= 32 && byte < 127);
+            assert(byte >= 32);
+            assert(byte < 127);
             index += 1;
         }
     }

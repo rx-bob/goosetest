@@ -64,7 +64,7 @@ fn test_target_key_shared_bound(outer: goosetest::Test&) {
 }
 
 fn test_prepare_rejects_invalid_key(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     var arena: u8[>..] = [];
     var hits: coverage::HitRecord[>..] = [];
@@ -211,7 +211,7 @@ fn test_fill_paths(outer: goosetest::Test&) {
 }
 
 fn test_make_coverage_dirs(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let workspace = str(scratch, "/workspace");
     assert(make_dir(workspace));
     with_collector(".", "debug") {
@@ -230,36 +230,44 @@ fn test_make_coverage_dirs(outer: goosetest::Test&) {
     }
 }
 
-fn test_clean_target(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
-    let project = filesystem_support::project(scratch, "p");
-    let workspace = str(scratch, "/workspace");
-    assert(make_dir(workspace));
-    filesystem_support::directory(workspace, "coverage");
-    filesystem_support::directory(workspace, "coverage/default");
-    filesystem_support::directory(workspace, "coverage/default/debug");
-    filesystem_support::directory(workspace, "coverage/default/debug/profiles");
-    filesystem_support::directory(workspace, "coverage/other");
-    filesystem_support::directory(workspace, "coverage/other/debug");
+fn clean_target_fixture(outer: goosetest::Test&, project: u8[>..]&, workspace: u8[>..]&)
+    -> const u8[:] {
+    let scratch = selfhost::scratch(outer);
+    project.append(filesystem_support::project(scratch, "p")[..]);
+    workspace.append(str(scratch, "/workspace"));
+    assert(make_dir(workspace[..]));
+    filesystem_support::directory(workspace[..], "coverage");
+    filesystem_support::directory(workspace[..], "coverage/default");
+    filesystem_support::directory(workspace[..], "coverage/default/debug");
+    filesystem_support::directory(workspace[..], "coverage/default/debug/profiles");
+    filesystem_support::directory(workspace[..], "coverage/other");
+    filesystem_support::directory(workspace[..], "coverage/other/debug");
     let root = "coverage/default/debug";
-    filesystem_support::write(workspace, str(root, "/profiles/1.profraw"), "stale");
-    filesystem_support::write(workspace, str(root, "/profiles/merged.profdata"), "stale");
-    filesystem_support::write(workspace, str(root, "/profiles/keep.txt"), "keep");
-    filesystem_support::write(workspace, str(root, "/export.json"), "stale");
-    filesystem_support::write(workspace, str(root, "/merged.profdata"), "stale");
-    filesystem_support::write(workspace, str(root, "/exit.c"), "stale");
-    filesystem_support::write(workspace, str(root, "/compiled-c.txt"), "stale");
-    filesystem_support::write(workspace, str(root, "/compile.log"), "legacy stale");
-    filesystem_support::write(workspace, str(root, "/toolchain.txt"), "stale");
-    filesystem_support::write(workspace, str(root, "/compiler-version.txt"), "stale");
-    filesystem_support::write(workspace, str(root, "/unrelated.txt"), "keep");
-    filesystem_support::directory(workspace, str(root, "/gcov-pairs"));
-    filesystem_support::write(workspace, str(root, "/gcov-pairs/0.gcda"), "stale");
-    filesystem_support::write(workspace, str(root, "/gcov-pairs/0.gcno"), "stale");
-    filesystem_support::write(workspace, str(root, "/gcov-pairs/1.json"), "stale");
-    filesystem_support::write(workspace, "coverage/other/debug/compiled-c.txt", "other target");
-    filesystem_support::directory(project, "coverage");
-    filesystem_support::write(project, "coverage/goose.json", "report");
+    filesystem_support::write(workspace[..], str(root, "/profiles/1.profraw"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/profiles/merged.profdata"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/profiles/keep.txt"), "keep");
+    filesystem_support::write(workspace[..], str(root, "/export.json"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/merged.profdata"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/exit.c"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/compiled-c.txt"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/compile.log"), "legacy stale");
+    filesystem_support::write(workspace[..], str(root, "/toolchain.txt"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/compiler-version.txt"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/unrelated.txt"), "keep");
+    filesystem_support::directory(workspace[..], str(root, "/gcov-pairs"));
+    filesystem_support::write(workspace[..], str(root, "/gcov-pairs/0.gcda"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/gcov-pairs/0.gcno"), "stale");
+    filesystem_support::write(workspace[..], str(root, "/gcov-pairs/1.json"), "stale");
+    filesystem_support::write(workspace[..], "coverage/other/debug/compiled-c.txt", "other target");
+    filesystem_support::directory(project[..], "coverage");
+    filesystem_support::write(project[..], "coverage/goose.json", "report");
+    return root;
+}
+
+fn test_clean_target(outer: goosetest::Test&) {
+    var project: u8[>..] = [];
+    var workspace: u8[>..] = [];
+    let root = clean_target_fixture(outer, project, workspace);
     with_collector(project[..], "debug") {
         collector =>
         var plan = coverage::TargetPlan {

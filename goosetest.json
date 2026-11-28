@@ -7,9 +7,15 @@
         { "path": "test", "kind": "unit" },
         { "path": "integration", "kind": "integration" }
       ],
+      "mirror": {
+        "policy": "strict",
+        "pairs": [
+          { "source": "src", "tests": "test" }
+        ]
+      },
       "build": "goosetest_root.build",
-      "setup": "test_support.hooks::prepare",
-      "teardown": "test_support.hooks::cleanup"
+      "setup": "test_support.selfhost::prepare",
+      "teardown": "test_support.selfhost::cleanup"
     }
   ]
 }

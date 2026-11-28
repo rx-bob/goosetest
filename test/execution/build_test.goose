@@ -7,12 +7,12 @@ import src.execution.build;
 
 fn test_debug_default_arguments(outer: goosetest::Test&) {
     var argv: const u8[:][>..] = [];
-    build::append_arguments(argv, "goose", "goosetest_root.goose", "./goosetest_generated/tests",
+    build::append_arguments(argv, "goose", ".goosetest_runner.goose", "/cache/key/default/tests",
         arguments::Profile.Debug, build::Config {
             ..
         });
-    assert(argv == ["goose", "build", "goosetest_root.goose", "-O0", "--debug", "-o",
-        "./goosetest_generated/tests"]);
+    assert(argv == ["goose", "build", ".goosetest_runner.goose", "-O0", "--debug", "-o",
+        "/cache/key/default/tests"]);
 }
 
 fn test_debug_offline_arguments(outer: goosetest::Test&) {

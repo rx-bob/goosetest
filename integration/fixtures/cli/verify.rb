@@ -26,6 +26,13 @@ def stable_entries(snapshot)
   end
 end
 
+# No command may leave an ephemeral runner behind without --keep-generated.
+def assert_no_ephemeral(project, message)
+  %w[.goosetest_runner.goose .goosetest_runner.build .goosetest_runner.tmp].each do |name|
+    assert(!(project / name).exist?, message, name)
+  end
+end
+
 def run_fixture(cli, args, cwd, status = 0, contains = nil)
   result = run_capture([cli, *args], chdir: cwd, timeout: 15)
   assert(result.status == status, 'unexpected status',
@@ -125,7 +132,7 @@ Dir.mktmpdir('goosetest-cli-') do |temporary|
                  'invalid metadata mutated project')
     assert((project / 'coverage/goose.json').file?, 'invalid metadata wrote no report')
     assert(!(project / 'executed').exist?)
-    assert(!(project / 'goosetest_generated').exist?)
+    assert_no_ephemeral(project, 'invalid metadata left an ephemeral runner')
   end
 
   (project / 'test/a_test.goose').rename(project / 'test/helper.goose')
@@ -151,7 +158,7 @@ Dir.mktmpdir('goosetest-cli-') do |temporary|
                'oversized source mutated project')
   assert((project / 'coverage/goose.json').file?, 'oversized source wrote no report')
   assert(!(project / 'executed').exist?)
-  assert(!(project / 'goosetest_generated').exist?)
+  assert_no_ephemeral(project, 'oversized source left an ephemeral runner')
 
   # Missing roots and empty projects fail; the real example passes from another cwd.
   empty = work / 'empty'

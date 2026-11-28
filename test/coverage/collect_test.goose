@@ -175,7 +175,7 @@ fn check_map(project: u8[:], end: coverage::RunEnd, expected: coverage::TargetSt
 }
 
 fn test_map_target_status(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     filesystem_support::directory(project, "goosetest_generated");
     filesystem_support::directory(project, "goosetest_generated/coverage");
@@ -206,7 +206,7 @@ fn gcov_plan(collector: coverage::Collector&, workspace: const u8[:]) -> coverag
 }
 
 fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let workspace = str(scratch, "/workspace");
     assert(make_dir(workspace));
