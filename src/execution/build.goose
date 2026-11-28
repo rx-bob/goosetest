@@ -33,11 +33,14 @@ fn append_arguments(argv: const u8[:][>..]&, compiler: u8[:], entry: u8[:], dest
     argv.push(destination);
 }
 
-// The coverage segment keeps instrumented and plain objects in separate cache partitions.
-// Coverage-disabled builds keep the historical <target>/<profile> path.
-fn cache_home(path: u8[>..]&, root: u8[:], target: u8[:], profile: arguments::Profile,
+// Persistent compiler caches live under <workspace>/goose_home/<target>/<profile>[-coverage].
+// The coverage segment keeps instrumented and plain objects in separate partitions.
+fn cache_home(path: u8[>..]&, workspace: u8[:], target: u8[:], profile: arguments::Profile,
     coverage: bool) -> bool {
     assert(path.len == 0);
+    if workspace.len == 0 || workspace[0] != '/' {
+        return false;
+    }
     let mode: const u8[:] = if profile == arguments::Profile.Debug {
         "debug"
     } else {
@@ -48,27 +51,12 @@ fn cache_home(path: u8[>..]&, root: u8[:], target: u8[:], profile: arguments::Pr
     } else {
         ""
     };
-    let default_base: const u8[:] = "./goosetest_generated/cache";
-    let prefix = if root.len == 0 {
-        default_base.len
-    } else if root[0] == '/' {
-        root.len
-    } else {
-        root.len + 2
-    };
-    let suffix = target.len + mode.len + mode_suffix.len + 2;
-    if prefix > 4095 - suffix {
+    let suffix = "/goose_home/".len + target.len + 1 + mode.len + mode_suffix.len;
+    if workspace.len > 4095 - suffix {
         return false;
     }
-    if root.len == 0 {
-        path.append(default_base);
-    } else if root[0] == '/' {
-        path.append(root);
-    } else {
-        path.append("./");
-        path.append(root);
-    }
-    path.push('/');
+    path.append(workspace);
+    path.append("/goose_home/");
     path.append(target);
     path.push('/');
     path.append(mode);

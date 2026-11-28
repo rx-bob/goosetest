@@ -46,6 +46,11 @@ fn test_normalize_symbols(outer: goosetest::Test&) {
     assert(invalid("GS_DIVOPS_S"));
     assert(invalid("__llvm_profile_write_file"));
     assert(invalid("gt_process_run"));
+    assert(invalid("gt_case_0"));
+    assert(invalid("gt_suite_0_before"));
+    assert(invalid("gt_run_all"));
+    assert(invalid("gt_finish_completion"));
+    assert(invalid("gt_source_path"));
     assert(invalid("process_Outcome_g7_Exited_g_k"));
     assert(invalid("alpha_beta_g12"));
     assert(invalid("foo_g7"));

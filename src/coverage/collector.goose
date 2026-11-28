@@ -272,55 +272,42 @@ fn warn_mapping(warning: Warning) {
     write_stderr(warning_line(warning));
 }
 
-fn append_project_prefix(out: u8[>..]&, project: const u8[:]) {
-    if project.len == 0 || project == "." {
-        return;
-    }
-    out.append(project);
-    if out[out.len - 1] != '/' {
-        out.push('/');
-    }
-}
-
-// Per-target artifacts live under <target-key>/<profile>/: the profile segment is an
-// intentional addition to the documented <target-key> root. It mirrors the compiler cache
-// layout and keeps a debug/optimized switch from reusing another profile's stale artifacts;
-// cleanup only ever touches the current target's current profile directory.
-fn fill_paths(collector: Collector&, plan: TargetPlan&, binary_path: const u8[:]) {
-    plan.child_root.append("goosetest_generated/coverage/");
+// Per-target scratch lives under <workspace>/coverage/<target-key>/<profile>/: the profile
+// segment mirrors the compiler cache layout and keeps a debug/optimized switch from reusing
+// another profile's artifacts. Cleanup only touches the current target/profile directory.
+// The compiled binary is supplied by the caller and executes from the workspace target dir.
+fn fill_paths(collector: Collector&, plan: TargetPlan&, workspace: const u8[:],
+    binary_path: const u8[:]) {
+    plan.child_root.append(workspace);
+    plan.child_root.append("/coverage/");
     plan.child_root.append(target_key(plan.target));
     plan.child_root.push('/');
     plan.child_root.append(collector.config.profile);
-    var prefix: u8[>..] = [];
-    append_project_prefix(prefix, collector.config.project);
-    plan.tool_root.append(prefix[..]);
     plan.tool_root.append(plan.child_root[..]);
-    plan.object_root.append(prefix[..]);
-    plan.object_root.append("goosetest_generated");
-    plan.tool_binary.append(prefix[..]);
-    plan.tool_binary.append("goosetest_generated/");
+    plan.object_root.append(workspace);
     plan.tool_binary.append(binary_path);
 }
 
-fn make_coverage_dirs(collector: Collector&, plan: TargetPlan&) -> bool {
-    var base: u8[>..] = [];
-    append_project_prefix(base, collector.config.project);
-    base.append("goosetest_generated");
-    if !make_dir(base) {
+fn ensure_directory(path: const u8[:]) -> bool {
+    return is_dir(path) || make_dir(path);
+}
+
+fn make_coverage_dirs(collector: Collector&, plan: TargetPlan&, workspace: const u8[:]) -> bool {
+    if workspace.len == 0 || !ensure_directory(workspace) {
         return false;
     }
-    let coverage_dir = str(base, "/coverage");
-    if !make_dir(coverage_dir) {
+    let coverage_dir = str(workspace, "/coverage");
+    if !ensure_directory(coverage_dir) {
         return false;
     }
     let target_dir = str(coverage_dir, "/", target_key(plan.target));
-    if !make_dir(target_dir) {
+    if !ensure_directory(target_dir) {
         return false;
     }
-    if !make_dir(str(target_dir, "/", collector.config.profile)) {
+    if !ensure_directory(str(target_dir, "/", collector.config.profile)) {
         return false;
     }
-    return make_dir(str(plan.tool_root, "/profiles"));
+    return ensure_directory(str(plan.tool_root, "/profiles"));
 }
 
 fn delete_old(plan: TargetPlan&, name: const u8[:]) -> bool {
@@ -412,8 +399,8 @@ fn select_provider(collector: Collector&, plan: TargetPlan&, options: arguments:
     return true;
 }
 
-fn prepare(collector: Collector&, options: arguments::Options&, target_name: const u8[:],
-    target_entry: const u8[:], binary_path: const u8[:]) -> TargetPlan {
+fn prepare(collector: Collector&, options: arguments::Options&, workspace: const u8[:],
+    target_name: const u8[:], target_entry: const u8[:], binary_path: const u8[:]) -> TargetPlan {
     var plan = TargetPlan {
         target: target_name,
         entry: target_entry,
@@ -425,8 +412,8 @@ fn prepare(collector: Collector&, options: arguments::Options&, target_name: con
         plan.error = "target key is not a single directory name";
         return plan;
     }
-    fill_paths(collector, plan, binary_path);
-    if !make_coverage_dirs(collector, plan) {
+    fill_paths(collector, plan, workspace, binary_path);
+    if !make_coverage_dirs(collector, plan, workspace) {
         plan.error = "cannot create the coverage artifact directory";
         return plan;
     }

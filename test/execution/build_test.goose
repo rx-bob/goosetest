@@ -49,80 +49,72 @@ fn test_coverage_cc_arguments(outer: goosetest::Test&) {
 }
 
 fn test_cache_partition_paths(outer: goosetest::Test&) {
-    var legacy_debug: u8[>..] = [];
-    assert(build::cache_home(legacy_debug, "", "default", arguments::Profile.Debug, false));
-    assert(legacy_debug == "./goosetest_generated/cache/default/debug");
-    var legacy_optimized: u8[>..] = [];
-    assert(build::cache_home(legacy_optimized, "/tmp/compiler cache", "default",
-        arguments::Profile.Optimized, false));
-    assert(legacy_optimized == "/tmp/compiler cache/default/optimized");
-    var configured: u8[>..] = [];
-    assert(build::cache_home(configured, "relative cache", "core", arguments::Profile.Debug, false));
-    assert(configured == "./relative cache/core/debug");
+    var debug: u8[>..] = [];
+    assert(build::cache_home(debug, "/cache/ws", "default", arguments::Profile.Debug, false));
+    assert(debug == "/cache/ws/goose_home/default/debug");
+    var optimized: u8[>..] = [];
+    assert(build::cache_home(optimized, "/cache/ws", "core", arguments::Profile.Optimized,
+        false));
+    assert(optimized == "/cache/ws/goose_home/core/optimized");
     var another_target: u8[>..] = [];
-    assert(build::cache_home(another_target, "relative cache", "database",
+    assert(build::cache_home(another_target, "/cache/ws", "database",
         arguments::Profile.Debug, false));
-    assert(another_target != configured);
-    var long_root: u8[>..] = [];
-    for index in 0..4090 {
-        long_root.push('x');
-    }
+    assert(another_target != debug);
+    var missing_workspace: u8[>..] = [];
+    assert(!build::cache_home(missing_workspace, "", "default", arguments::Profile.Debug, false));
+    var relative_workspace: u8[>..] = [];
+    assert(!build::cache_home(relative_workspace, "relative", "default",
+        arguments::Profile.Debug, false));
     var too_long: u8[>..] = [];
-    assert(!build::cache_home(too_long, long_root, "default", arguments::Profile.Debug, false));
+    var long_workspace: u8[>..] = [];
+    long_workspace.push('/');
+    for index in 0..4080 {
+        long_workspace.push('x');
+    }
+    assert(!build::cache_home(too_long, long_workspace, "default", arguments::Profile.Debug, false));
 }
 
-// Coverage and non-coverage objects never share a partition, and a disabled build keeps the
-// historical path so existing projects and fixtures stay valid.
+// Coverage and non-coverage objects never share a compiler home partition.
 fn test_cache_partition(outer: goosetest::Test&) {
     var plain: u8[>..] = [];
-    assert(build::cache_home(plain, "", "default", arguments::Profile.Debug, false));
-    assert(plain == "./goosetest_generated/cache/default/debug");
+    assert(build::cache_home(plain, "/cache/ws", "default", arguments::Profile.Debug, false));
     var covered: u8[>..] = [];
-    assert(build::cache_home(covered, "", "default", arguments::Profile.Debug, true));
-    assert(covered == "./goosetest_generated/cache/default/debug-coverage");
+    assert(build::cache_home(covered, "/cache/ws", "default", arguments::Profile.Debug, true));
+    assert(plain == "/cache/ws/goose_home/default/debug");
+    assert(covered == "/cache/ws/goose_home/default/debug-coverage");
     assert(covered != plain);
     var covered_optimized: u8[>..] = [];
-    assert(build::cache_home(covered_optimized, "/tmp/cache", "core",
+    assert(build::cache_home(covered_optimized, "/cache/ws", "core",
         arguments::Profile.Optimized, true));
-    assert(covered_optimized == "/tmp/cache/core/optimized-coverage");
+    assert(covered_optimized == "/cache/ws/goose_home/core/optimized-coverage");
     var plain_optimized: u8[>..] = [];
-    assert(build::cache_home(plain_optimized, "/tmp/cache", "core",
+    assert(build::cache_home(plain_optimized, "/cache/ws", "core",
         arguments::Profile.Optimized, false));
-    assert(plain_optimized == "/tmp/cache/core/optimized");
+    assert(plain_optimized == "/cache/ws/goose_home/core/optimized");
     assert(covered_optimized != plain_optimized);
-    var long_root: u8[>..] = [];
-    for index in 0..4080 {
-        long_root.push('x');
+    // Exact boundary: workspace + "/goose_home/default/debug" is at most 4095 bytes.
+    var exact_workspace: u8[>..] = [];
+    exact_workspace.push('/');
+    for index in 0..4069 {
+        exact_workspace.push('x');
     }
-    var too_long: u8[>..] = [];
-    assert(!build::cache_home(too_long, long_root, "default", arguments::Profile.Debug, true));
-    // Exact boundary: the accepted path is at most 4095 bytes. For target "default" and the
-    // debug profile the plain suffix is 14 bytes and the coverage suffix is 23, so the
-    // largest absolute root is 4081 (plain) or 4072 (covered) and one byte more is rejected.
-    var plain_exact_root: u8[>..] = [];
-    plain_exact_root.push('/');
-    for index in 0..4080 {
-        plain_exact_root.push('x');
-    }
-    var plain_exact: u8[>..] = [];
-    assert(build::cache_home(plain_exact, plain_exact_root, "default", arguments::Profile.Debug,
-        false));
-    assert(plain_exact.len == 4095);
-    plain_exact_root.push('x');
-    var plain_over: u8[>..] = [];
-    assert(!build::cache_home(plain_over, plain_exact_root, "default", arguments::Profile.Debug,
-        false));
-    var covered_exact_root: u8[>..] = [];
-    covered_exact_root.push('/');
-    for index in 0..4071 {
-        covered_exact_root.push('x');
+    var exact: u8[>..] = [];
+    assert(build::cache_home(exact, exact_workspace, "default", arguments::Profile.Debug, false));
+    assert(exact.len == 4095);
+    exact_workspace.push('x');
+    var over: u8[>..] = [];
+    assert(!build::cache_home(over, exact_workspace, "default", arguments::Profile.Debug, false));
+    var covered_exact_workspace: u8[>..] = [];
+    covered_exact_workspace.push('/');
+    for index in 0..4060 {
+        covered_exact_workspace.push('x');
     }
     var covered_exact: u8[>..] = [];
-    assert(build::cache_home(covered_exact, covered_exact_root, "default",
+    assert(build::cache_home(covered_exact, covered_exact_workspace, "default",
         arguments::Profile.Debug, true));
     assert(covered_exact.len == 4095);
-    covered_exact_root.push('x');
+    covered_exact_workspace.push('x');
     var covered_over: u8[>..] = [];
-    assert(!build::cache_home(covered_over, covered_exact_root, "default",
+    assert(!build::cache_home(covered_over, covered_exact_workspace, "default",
         arguments::Profile.Debug, true));
 }
