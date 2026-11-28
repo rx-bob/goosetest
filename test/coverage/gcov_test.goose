@@ -7,6 +7,9 @@ import std;
 import goosetest;
 import src.coverage.collector;
 import src.coverage.gcov;
+import src.coverage.gcov_export;
+import src.coverage.gcov_parse;
+import src.coverage.mapping;
 import src.coverage.model;
 import src.coverage.provider;
 import src.platform.process;
@@ -238,15 +241,13 @@ fn test_accuracy_label(outer: goosetest::Test&) {
     with_collector("p", "optimized") {
         collector =>
         coverage::add_failure(collector, "default", coverage::TargetStatus.Failed,
-            "gcov collection is not implemented", "/opt/homebrew/bin/gcc-16",
-            coverage::Backend.Gcov);
+            "gcov export failed", "/opt/homebrew/bin/gcc-16", coverage::Backend.Gcov);
         assert(collector.targets[0].accuracy == coverage::Accuracy.Approximate);
     }
     with_collector("p", "debug") {
         collector =>
         coverage::add_failure(collector, "default", coverage::TargetStatus.Failed,
-            "gcov collection is not implemented", "/opt/homebrew/bin/gcc-16",
-            coverage::Backend.Gcov);
+            "gcov export failed", "/opt/homebrew/bin/gcc-16", coverage::Backend.Gcov);
         assert(collector.targets[0].accuracy == coverage::Accuracy.Exact);
     }
 }

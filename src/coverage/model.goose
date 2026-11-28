@@ -140,7 +140,7 @@ fn status_text(value: TargetStatus) -> const u8[:] {
     }
 }
 
-fn error_text(value: Error) -> const u8[:] {
+fn model_error_text(value: Error) -> const u8[:] {
     match value {
         None => {
             return "";

@@ -50,7 +50,7 @@ fn test_default_writes_report(outer: goosetest::Test&) {
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>
         add_synthetic(collector);
-        let completion = coverage::finish(collector, 0);
+        let completion = coverage::finish_report(collector, 0);
         assert(completion.status == 0);
         assert(completion.written);
         assert(completion.covered == 1);
@@ -69,7 +69,7 @@ fn test_no_coverage_skips(outer: goosetest::Test&) {
     filesystem_support::write(project, "coverage/goose.json", "old report");
     with_collector(project[..], "coverage/goose.json", false, false) {
         collector =>
-        let completion = coverage::finish(collector, 1);
+        let completion = coverage::finish_report(collector, 1);
         assert(completion.status == 1);
         assert(!completion.written);
         var report: u8[>..] = [];
@@ -97,7 +97,7 @@ fn test_output_override(outer: goosetest::Test&) {
     with_collector(project[..], "custom/nested/report.json", false, true) {
         collector =>
         add_synthetic(collector);
-        let completion = coverage::finish(collector, 0);
+        let completion = coverage::finish_report(collector, 0);
         assert(completion.status == 0);
         assert(completion.written);
         assert(completion.covered == 1);
@@ -118,13 +118,13 @@ fn test_non_strict_status(outer: goosetest::Test&) {
         collector =>
         coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
             "provider failed", "", coverage::Backend.Unknown);
-        let passing = coverage::finish(collector, 0);
+        let passing = coverage::finish_report(collector, 0);
         assert(passing.status == 0);
         assert(passing.written);
-        let failing = coverage::finish(collector, 1);
+        let failing = coverage::finish_report(collector, 1);
         assert(failing.status == 1);
         assert(failing.written);
-        let incomplete_run = coverage::finish(collector, 2);
+        let incomplete_run = coverage::finish_report(collector, 2);
         assert(incomplete_run.status == 2);
         assert(incomplete_run.written);
         var report: u8[>..] = [];
@@ -140,7 +140,7 @@ fn test_strict_status(outer: goosetest::Test&) {
         collector =>
         coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
             "provider failed", "", coverage::Backend.Unknown);
-        let completion = coverage::finish(collector, 0);
+        let completion = coverage::finish_report(collector, 0);
         assert(completion.status == 2);
         assert(completion.written);
     }

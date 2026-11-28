@@ -260,6 +260,6 @@ fn test_schema_labels(outer: goosetest::Test&) {
     assert(coverage::status_text(coverage::TargetStatus.Incomplete) == "incomplete");
     assert(coverage::status_text(coverage::TargetStatus.Failed) == "failed");
     assert(coverage::status_text(coverage::TargetStatus.NotRun) == "not_run");
-    assert(coverage::error_text(coverage::Error.None) == "");
-    assert(coverage::error_text(coverage::Error.OutputLimit).len > 0);
+    assert(coverage::model_error_text(coverage::Error.None) == "");
+    assert(coverage::model_error_text(coverage::Error.OutputLimit).len > 0);
 }

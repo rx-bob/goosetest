@@ -135,8 +135,8 @@ fn gcov_suffix(name: const u8[:], suffix: const u8[:]) -> bool {
     return name.len >= suffix.len && name[name.len - suffix.len..] == suffix;
 }
 
-fn gcov_walk_level(storage: u8[>..]&, level: const u8[:][:], next: const u8[:][>..]&,
-    starts: i64[>..]&, lengths: i64[>..]&, limits: GcovScanLimits) -> GcovScanError {
+fn gcov_walk_level(storage: u8[>..]&, level: const u8[:][:], suffix: const u8[:],
+    next: const u8[:][>..]&, spans: i64[>..]&, limits: GcovScanLimits) -> GcovScanError {
     var position: i64 = 0;
     while position < level.len {
         let directory = level[position];
@@ -171,61 +171,64 @@ fn gcov_walk_level(storage: u8[>..]&, level: const u8[:][:], next: const u8[:][>
                 next.push(storage[dir_start..]);
                 continue;
             }
-            if !gcov_suffix(name, ".gcda") || !file_exists(path[..]) {
+            if !gcov_suffix(name, suffix) || !file_exists(path[..]) {
                 continue;
             }
-            if starts.len >= limits.max_files {
+            if spans.len / 2 >= limits.max_files {
                 return GcovScanError.FileLimit;
             }
             if storage.len + path.len > limits.max_bytes {
                 return GcovScanError.ByteLimit;
             }
-            starts.push(storage.len);
+            spans.push(storage.len);
             storage.append(path[..]);
-            lengths.push(path.len);
+            spans.push(path.len);
         }
     }
     return GcovScanError.None;
 }
 
-fn gcov_publish(storage: u8[>..]&, starts: i64[:], lengths: i64[:],
-    files: const u8[:][>..]&) -> GcovScanError {
+fn gcov_publish(storage: u8[>..]&, spans: i64[:], files: const u8[:][>..]&) -> GcovScanError {
     var order: i64[>..] = [];
-    for index in 0..starts.len {
+    for index in 0..spans.len / 2 {
         order.push(index);
     }
     sort(order) {
         left,
-        right => compare_bytes(storage[starts[left]..starts[left] + lengths[left]],
-            storage[starts[right]..starts[right] + lengths[right]]) < 0
+        right => compare_bytes(storage[spans[left * 2]..spans[left * 2] + spans[left * 2 + 1]],
+            storage[spans[right * 2]..spans[right * 2] + spans[right * 2 + 1]]) < 0
     };
     for index in order {
-        let start = starts[index];
-        files.push(storage[start..start + lengths[index]]);
+        let start = spans[index * 2];
+        files.push(storage[start..start + spans[index * 2 + 1]]);
     }
     return GcovScanError.None;
 }
 
-fn gcov_scan_limited(root: const u8[:], storage: u8[>..]&, files: const u8[:][>..]&,
-    limits: GcovScanLimits) -> GcovScanError {
+fn gcov_scan_matching(root: const u8[:], suffix: const u8[:], storage: u8[>..]&,
+    files: const u8[:][>..]&, limits: GcovScanLimits) -> GcovScanError {
     if root.len == 0 || root.len > 4096 || !is_dir(root) {
         return GcovScanError.MissingDirectory;
     }
-    var starts: i64[>..] = [];
-    var lengths: i64[>..] = [];
+    var spans: i64[>..] = [];
     var level: const u8[:][>..] = [];
     level.push(root);
     var depth: i64 = 0;
     while level.len > 0 && depth <= limits.max_depth {
         var next: const u8[:][>..] = [];
-        let error = gcov_walk_level(storage, level[..], next, starts, lengths, limits);
+        let error = gcov_walk_level(storage, level[..], suffix, next, spans, limits);
         if error != GcovScanError.None {
             return error;
         }
         level = copy(next);
         depth += 1;
     }
-    return gcov_publish(storage, starts, lengths, files);
+    return gcov_publish(storage, spans[..], files);
+}
+
+fn gcov_scan_limited(root: const u8[:], storage: u8[>..]&, files: const u8[:][>..]&,
+    limits: GcovScanLimits) -> GcovScanError {
+    return gcov_scan_matching(root, ".gcda", storage, files, limits);
 }
 
 fn gcov_scan(root: const u8[:], storage: u8[>..]&, files: const u8[:][>..]&) -> GcovScanError {

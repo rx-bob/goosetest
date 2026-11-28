@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
-# GNU gcov instrumentation writes .gcda only under the per-target profile directory,
-# flushes through Goose's _Exit, labels accuracy per profile, cleans stale profiles,
-# and never hands GCOV_PREFIX to the compiler child.
+# GNU gcov coverage verification: bounded .gcda/.gcno pairing, gcov JSON export, mapped hits,
+# per-profile accuracy, malformed/old gcov fallback, and clean non-strict status.
 require_relative '../../support'
 
 cli = Pathname.new(ARGV.fetch(0)).expand_path
@@ -45,14 +44,34 @@ rescue FixtureSupport::Failure, Errno::ENOENT
   nil
 end
 
-def gcda_files(project)
-  project.rglob('**/*.gcda').map(&:to_s).sort
+# Placement is what the runtime writes; pairing copies are gcov's own working set.
+def profile_gcda(project)
+  project.rglob('**/profiles/*.gcda').map(&:to_s).sort
 end
 
 def assert_under(paths, directory, message)
   prefix = "#{directory}/"
   outside = paths.reject { |path| path.start_with?(prefix) }
   FixtureSupport.assert(outside.empty?, message, outside)
+end
+
+def assert_pairs(directory, gcda_count)
+  FixtureSupport.assert(directory.directory?, 'gcov pairing directory is missing')
+  names = directory.children.map { |path| path.basename.to_s }.sort
+  copies = names.select { |name| name.end_with?('.gcda') }
+  objects = names.select { |name| name.end_with?('.gcno') }
+  FixtureSupport.assert_equal(gcda_count, copies.length, 'gcov pairing copy count')
+  FixtureSupport.assert_equal(copies.length, objects.length, 'gcov pairing object count')
+  FixtureSupport.assert(copies.map { |name| name.sub('.gcda', '') } ==
+                        objects.map { |name| name.sub('.gcno', '') },
+                        'gcov pairing copies do not share a base name')
+  FixtureSupport.assert(names.none? { |name| name.end_with?('.json') },
+                        'gcov export JSON was left behind', names)
+  FixtureSupport.assert(names.none? { |name| name.end_with?('.gz') },
+                        'gcov compressed export was left behind', names)
+  directory.children.each do |path|
+    FixtureSupport.assert(path.size.positive?, 'empty gcov pairing copy', path.to_s)
+  end
 end
 
 compiler = gnu_gcc
@@ -72,46 +91,69 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                                    'GOOSE_CC' => compiler.to_s)
   env['SDKROOT'] = sdk unless sdk.nil?
 
-  debug_profiles = project / 'goosetest_generated/coverage/default/debug/profiles'
+  target_root = project / 'goosetest_generated/coverage/default'
+  debug_profiles = target_root / 'debug/profiles'
+  debug_pairs = target_root / 'debug/gcov-pairs'
   debug = FixtureSupport.run_capture([cli, 'test', '--project', project],
                                      chdir: root, env: env, timeout: 300)
   FixtureSupport.assert_equal(0, debug.status,
                               "gcov debug run status #{[debug.stdout, debug.stderr].inspect}")
-  FixtureSupport.assert_includes(debug.stdout, 'Coverage: '.b, 'coverage summary')
+  summary = /Coverage: (\d+)\/(\d+) functions \((\d+\.\d\d)%\) -> coverage\/goose\.json/
+            .match(debug.stdout)
+  FixtureSupport.assert(!summary.nil?, 'gcov summary format', debug.stdout)
   FixtureSupport.assert_includes(debug.stdout, 'Cases: 1 passed, 0 failed'.b, 'gcov debug cases')
-  FixtureSupport.assert_includes(
-    debug.stderr,
-    'WARNING: coverage default: gcov collection is not implemented'.b,
-    'gcov collection is still an explicit provider error'
-  )
+  FixtureSupport.assert(!debug.stderr.include?('WARNING: coverage'.b),
+                        'gcov debug run warned', debug.stderr)
 
   report = FixtureSupport.json_load(project / 'coverage/goose.json')
   FixtureSupport.assert_equal(1, report['schema_version'], 'coverage schema')
+  FixtureSupport.assert_equal(false, report['incomplete'], 'gcov debug report completeness')
+  FixtureSupport.assert_equal('exact', report['accuracy'], 'gcov debug report accuracy')
+  FixtureSupport.assert(report['summary']['covered'].positive?, 'gcov debug covered count')
+  FixtureSupport.assert(report['summary']['functions'] >= 2, 'gcov debug function count')
+  FixtureSupport.assert_equal(report['summary']['covered'], summary[1].to_i,
+                              'gcov summary covered count')
+  FixtureSupport.assert_equal(report['summary']['functions'], summary[2].to_i,
+                              'gcov summary function count')
   target = report['targets'].find { |entry| entry['name'] == 'default' }
   FixtureSupport.assert(!target.nil?, 'default target missing')
   FixtureSupport.assert_equal('gcov', target['backend'], 'debug target backend')
   FixtureSupport.assert_equal('exact', target['accuracy'], 'debug accuracy')
-  FixtureSupport.assert_equal('failed', target['status'], 'debug target status')
-  FixtureSupport.assert_equal('gcov collection is not implemented', target['error'],
-                              'debug target error')
-  FixtureSupport.assert_equal(true, report['incomplete'], 'debug report completeness')
+  FixtureSupport.assert_equal('complete', target['status'], 'debug target status')
+  FixtureSupport.assert_equal('', target['error'], 'debug target error')
 
-  debug_gcda = gcda_files(project)
+  paths = report['files'].map { |entry| entry['path'] }
+  FixtureSupport.assert_includes(paths, 'src/sample.goose', 'compiled file missing')
+  FixtureSupport.assert(paths.none? { |path| path.start_with?('/') },
+                        'system header entered the report', paths)
+  FixtureSupport.assert(paths.none? { |path| path.include?('/include/') },
+                        'system header entered the report', paths)
+  sample = report['files'].find { |entry| entry['path'] == 'src/sample.goose' }
+  called = sample['functions'].find { |entry| entry['qualified_name'] == 'sample::called' }
+  uncalled = sample['functions'].find { |entry| entry['qualified_name'] == 'sample::uncalled' }
+  FixtureSupport.assert(!called.nil?, 'called function missing', sample)
+  FixtureSupport.assert(called['hits'].positive?, 'called function was not covered', called)
+  FixtureSupport.assert_equal(2, called['line'], 'called function declaration line')
+  FixtureSupport.assert(!uncalled.nil?, 'uncalled function missing', sample)
+  FixtureSupport.assert_equal(0, uncalled['hits'], 'uncalled function hits')
+  FixtureSupport.assert_equal(6, uncalled['line'], 'uncalled function declaration line')
+  FixtureSupport.assert_equal(false, uncalled['covered'], 'uncalled covered flag')
+
+  debug_gcda = profile_gcda(project)
   FixtureSupport.assert(!debug_gcda.empty?, '.gcda files were not produced')
   assert_under(debug_gcda, debug_profiles, '.gcda outside the per-target directory')
-  names = debug_gcda.map { |path| File.basename(path) }
-  FixtureSupport.assert(names.any? { |name| name.start_with?('tests-') },
-                        'generated target .gcda missing', names)
   FixtureSupport.assert(debug_gcda.all? { |path| File.dirname(path) == debug_profiles.to_s },
-                        '.gcda were not placed flat in the per-target directory',
-                        debug_gcda)
+                        '.gcda were not placed flat in the per-target directory', debug_gcda)
   FixtureSupport.assert(debug_gcda.all? { |path| (File.size(path)).positive? },
                         'empty .gcda file', debug_gcda)
+  assert_pairs(debug_pairs, debug_gcda.length)
   [project / 'src', project / 'test'].each do |directory|
     FixtureSupport.assert(directory.rglob('**/*.gcda').empty?,
                           '.gcda in project source', directory.to_s)
+    FixtureSupport.assert(directory.rglob('**/*.gcno').empty?,
+                          '.gcno in project source', directory.to_s)
   end
-  log_path = project / 'goosetest_generated/coverage/default/debug/compile.log'
+  log_path = target_root / 'debug/compile.log'
   FixtureSupport.assert(log_path.file?, 'compile log is missing')
   log_lines = log_path.read_text.lines.map(&:chomp).reject(&:empty?)
   FixtureSupport.assert(!log_lines.empty?, 'compile log is empty')
@@ -129,14 +171,18 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   stale.write_text('not a gcov profile')
   keep = debug_profiles / 'keep.txt'
   keep.write_text('keep')
+  stale_pair = debug_pairs / 'stale.json'
+  stale_pair.write_text('stale')
   rerun = FixtureSupport.run_capture([cli, 'test', '--project', project],
                                      chdir: root, env: env, timeout: 300)
   FixtureSupport.assert_equal(0, rerun.status,
                               "gcov rerun status #{[rerun.stdout, rerun.stderr].inspect}")
   FixtureSupport.assert(!stale.file?, 'stale .gcda survived the pre-run clean')
   FixtureSupport.assert(keep.file?, 'pre-run clean removed an unrelated file')
-  FixtureSupport.assert_equal(debug_gcda, gcda_files(project),
+  FixtureSupport.assert(!stale_pair.file?, 'stale gcov pairing file survived the pre-run clean')
+  FixtureSupport.assert_equal(debug_gcda, profile_gcda(project),
                               'gcda set changed across an identical rerun')
+  assert_pairs(debug_pairs, debug_gcda.length)
 
   relative = FixtureSupport.run_capture([cli, 'test', '--project', 'project'],
                                         chdir: root, env: env, timeout: 300)
@@ -148,7 +194,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                         'relative --project doubled the project path')
   FixtureSupport.assert(!(project / 'project').exist?,
                         'relative --project created a nested project copy')
-  FixtureSupport.assert_equal(debug_gcda, gcda_files(project),
+  FixtureSupport.assert_equal(debug_gcda, profile_gcda(project),
                               'relative --project moved the .gcda files')
   FixtureSupport.assert(debug_gcda.all? { |path| File.dirname(path) == debug_profiles.to_s },
                         'relative --project broke flat placement', debug_gcda)
@@ -164,12 +210,19 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert(!optimized_target.nil?, 'optimized target missing')
   FixtureSupport.assert_equal('gcov', optimized_target['backend'], 'optimized backend')
   FixtureSupport.assert_equal('approximate', optimized_target['accuracy'], 'optimized accuracy')
-  optimized_profiles = project / 'goosetest_generated/coverage/default/optimized/profiles'
-  optimized_gcda = gcda_files(project).select { |path| path.include?('/optimized/') }
+  FixtureSupport.assert_equal('complete', optimized_target['status'], 'optimized target status')
+  FixtureSupport.assert_equal(false, optimized_report['incomplete'],
+                              'optimized report completeness')
+  FixtureSupport.assert_equal('approximate', optimized_report['accuracy'],
+                              'optimized report accuracy')
+  optimized_profiles = target_root / 'optimized/profiles'
+  optimized_gcda = optimized_profiles.children.select { |path| path.extname == '.gcda' }
+                                 .map(&:to_s).sort
   FixtureSupport.assert(!optimized_gcda.empty?, 'optimized .gcda files were not produced')
   assert_under(optimized_gcda, optimized_profiles, 'optimized .gcda outside the target directory')
-  FixtureSupport.assert_equal(debug_gcda, gcda_files(project) - optimized_gcda,
+  FixtureSupport.assert_equal(debug_gcda, profile_gcda(project) - optimized_gcda,
                               'optimized run disturbed the debug .gcda set')
+  assert_pairs(target_root / 'optimized/gcov-pairs', optimized_gcda.length)
 
   # A gcc-named wrapper without a sibling gcov exercises PATH discovery and records
   # whether the compiler child ever saw GCOV_PREFIX.
@@ -192,7 +245,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   wrapper.chmod(0o755)
   path_gcov = FixtureSupport.which('gcov')
   path_text = path_gcov.nil? ? '' : version_text(path_gcov).to_s
-  apple_gcov = path_text.downcase.include?('llvm') || path_text.downcase.include?('clang')
+  non_gnu_gcov = path_text.downcase.include?('llvm') || path_text.downcase.include?('clang')
   wrapped = FixtureSupport.environment('GOOSE_HOME' => (root / 'wrapped-cache').to_s,
                                        'GOOSE_CC' => wrapper.to_s,
                                        'GT_REAL_CC' => compiler.to_s,
@@ -202,7 +255,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                                           chdir: root, env: wrapped, timeout: 300)
   FixtureSupport.assert_equal(0, non_strict.status,
                               "wrapped compiler non-strict status #{[non_strict.stdout, non_strict.stderr].inspect}")
-  if apple_gcov
+  if non_gnu_gcov
     FixtureSupport.assert_includes(non_strict.stderr, 'gcov is not GNU gcov'.b,
                                    'non-GNU gcov warning')
     strict = FixtureSupport.run_capture(
@@ -217,6 +270,51 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert(!observations.empty?, 'compiler wrapper was never invoked')
   FixtureSupport.assert(!observations.include?('GCOV_PREFIX'),
                         'compiler child received GCOV_PREFIX', observations)
+
+  # An old or malformed gcov export must warn once, keep non-strict status, and stay strict-clean.
+  bad_bin = root / 'bad-bin'
+  bad_bin.mkdir
+  bad_compiler = bad_bin / 'gcc-16'
+  bad_compiler.write_text("#!/bin/sh\nexec \"$GT_REAL_CC\" \"$@\"\n")
+  bad_compiler.chmod(0o755)
+  bad_gcov = bad_bin / 'gcov-16'
+  bad_gcov.write_text(<<~'SH')
+    #!/bin/sh
+    case "$1" in
+      --version|-v) printf 'gcov (GNU gcc) 8.5.0\nJSON format version: 2\n'; exit 0 ;;
+    esac
+    printf '{"format_version": "1", "files": []}\n'
+    exit 0
+  SH
+  bad_gcov.chmod(0o755)
+  bad_env = FixtureSupport.environment('GOOSE_HOME' => (root / 'bad-cache').to_s,
+                                       'GOOSE_CC' => bad_compiler.to_s,
+                                       'GT_REAL_CC' => compiler.to_s)
+  bad_env['SDKROOT'] = sdk unless sdk.nil?
+  old_format = FixtureSupport.run_capture([cli, 'test', '--project', project],
+                                          chdir: root, env: bad_env, timeout: 300)
+  FixtureSupport.assert_equal(0, old_format.status,
+                              "old gcov non-strict status #{[old_format.stdout, old_format.stderr].inspect}")
+  FixtureSupport.assert_includes(old_format.stderr,
+                                 'WARNING: coverage default: gcov JSON format is unsupported'.b,
+                                 'old gcov format warning')
+  FixtureSupport.assert_equal(1, old_format.stderr.scan('WARNING: coverage default:'.b).length,
+                              'old gcov format warned more than once')
+  failed_report = FixtureSupport.json_load(project / 'coverage/goose.json')
+  FixtureSupport.assert_equal(true, failed_report['incomplete'],
+                              'old gcov report completeness')
+  failed_target = failed_report['targets'].find { |entry| entry['name'] == 'default' }
+  FixtureSupport.assert_equal('gcov', failed_target['backend'], 'old gcov backend')
+  FixtureSupport.assert_equal('failed', failed_target['status'], 'old gcov target status')
+  FixtureSupport.assert_equal('gcov JSON format is unsupported', failed_target['error'],
+                              'old gcov target error')
+  FixtureSupport.assert_equal(0, failed_report['summary']['functions'],
+                              'old gcov published partial functions')
+  strict_old = FixtureSupport.run_capture(
+    [cli, 'test', '--project', project, '--coverage-strict'],
+    chdir: root, env: bad_env, timeout: 300
+  )
+  FixtureSupport.assert_equal(2, strict_old.status, 'old gcov strict status')
 
   cancel_bin = root / 'cancel-bin'
   cancel_bin.mkdir
@@ -239,4 +337,4 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                                  'gcov probe cancellation message')
 end
 
-puts 'gcov instrumentation, placement, cleanup, and accuracy verification passed'
+puts 'gcov pairing, JSON export, mapped hits, and accuracy verification passed'

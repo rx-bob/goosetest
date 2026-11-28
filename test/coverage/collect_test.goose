@@ -217,7 +217,7 @@ fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
         );
         assert(!coverage::collect(collector, plan, "", 0, limits));
         assert(coverage::span_text(collector, collector.targets[2].error)
-            == "gcov collection is not implemented");
+            == "generated C file is missing");
         assert(coverage::span_text(collector, collector.targets[2].compiler)
             == "/opt/homebrew/bin/gcc-16");
         assert(collector.targets[2].backend == coverage::Backend.Gcov);

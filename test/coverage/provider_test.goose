@@ -68,7 +68,6 @@ fn test_clang_detection(outer: goosetest::Test&) {
     assert(selected.capabilities.instruments);
     assert(selected.capabilities.profiles);
     assert(selected.capabilities.exports_json);
-    assert(coverage::collection_error(coverage::Backend.Llvm) == "");
 
     let scratch = selfhost_support::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
@@ -123,8 +122,6 @@ fn test_gnu_gcc_detection(outer: goosetest::Test&) {
     assert(selected.capabilities.exports_json);
     assert(coverage::select(coverage::Backend.Gcov, "optimized").accuracy
         == coverage::Accuracy.Approximate);
-    assert(coverage::collection_error(coverage::Backend.Gcov)
-        == "gcov collection is not implemented");
 
     let scratch = selfhost_support::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
@@ -368,7 +365,7 @@ fn unsupported_completion(project: const u8[:], strict: bool) -> i32 {
     };
     coverage::fail_plan(collector, unsupported, "default", coverage::TargetStatus.Failed,
         "unsupported C compiler");
-    let completion = coverage::finish(collector, 0);
+    let completion = coverage::finish_report(collector, 0);
     assert(completion.written);
     assert(completion.covered == 0);
     assert(completion.functions == 0);

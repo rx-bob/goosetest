@@ -446,7 +446,7 @@ fn find_functions(stream: Stream&) -> bool {
     return true;
 }
 
-fn finish(buffers: ParseBuffers&) -> bool {
+fn finish_symbols(buffers: ParseBuffers&) -> bool {
     for span in buffers.spans {
         buffers.symbols.push(SymbolCount {
                 name: buffers.names[span.offset..span.offset + span.length],
@@ -491,7 +491,7 @@ fn parse_export(path: const u8[:], buffers: ParseBuffers&) -> ParseResult {
     if !parse_functions(stream, buffers) {
         return failed(buffers, stream_failure(stream));
     }
-    finish(buffers);
+    finish_symbols(buffers);
     return ParseResult {
         symbols: buffers.symbols[..],
         warnings: buffers.warnings[..],

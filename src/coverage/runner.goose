@@ -49,7 +49,6 @@ fn materialize_results(collector: Collector&, results: ProviderResult[>..]&,
     }
 }
 
-// The one-line summary is pure so its exact shape stays unit-testable.
 fn summary_line(covered: i64, functions: i64, path: const u8[:]) -> u8[>..] {
     return str("Coverage: ", covered, "/", functions, " functions (",
         percent_text(covered, functions), "%) -> ", path, "\n");
@@ -66,7 +65,7 @@ fn apply_metadata(collector: Collector&, report: Report&) {
     report.fail_fast = collector.config.fail_fast;
 }
 
-fn finish(collector: Collector&, test_status: i32) -> Completion {
+fn finish_report(collector: Collector&, test_status: i32) -> Completion {
     var completion = Completion {
         status: test_status,
         path: collector.config.output,

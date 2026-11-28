@@ -293,9 +293,6 @@ fn test_gcov_test_environment(outer: goosetest::Test&) {
         assert(test_entries[0]
             == "GCOV_PREFIX=goosetest_generated/coverage/default/debug/profiles");
         assert(test_entries[1] == "GCOV_PREFIX_STRIP=64");
-        assert(coverage::collection_error(coverage::Backend.Gcov)
-            == "gcov collection is not implemented");
-        assert(coverage::collection_error(coverage::Backend.Llvm) == "");
     }
 }
 

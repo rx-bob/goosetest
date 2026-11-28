@@ -6,6 +6,8 @@ import std;
 import src.coverage.collector;
 import src.coverage.compiled_files;
 import src.coverage.gcov;
+import src.coverage.gcov_export;
+import src.coverage.gcov_parse;
 import src.coverage.llvm;
 import src.coverage.llvm_parse;
 import src.coverage.mapping;
@@ -49,20 +51,27 @@ fn generated_name(entry: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
-fn find_generated_c(project: const u8[:], compiler_home: const u8[:], entry: const u8[:],
-    output: u8[>..]&) -> bool {
-    if compiler_home.len == 0 {
+fn project_path(project: const u8[:], path: const u8[:], out: u8[>..]&) -> bool {
+    if path.len == 0 || path.len > 4096 {
         return false;
     }
+    if path[0] == '/' {
+        out.append(path);
+        return true;
+    }
+    out.append(project);
+    if out.len > 0 && out[out.len - 1] != '/' {
+        out.push('/');
+    }
+    out.append(path);
+    return true;
+}
+
+fn find_generated_c(project: const u8[:], compiler_home: const u8[:], entry: const u8[:],
+    output: u8[>..]&) -> bool {
     var root: u8[>..] = [];
-    if compiler_home[0] == '/' {
-        root.append(compiler_home);
-    } else {
-        root.append(project);
-        if root.len > 0 && root[root.len - 1] != '/' {
-            root.push('/');
-        }
-        root.append(compiler_home);
+    if !project_path(project, compiler_home, root) {
+        return false;
     }
     root.append("/build/prog");
     var listing: u8[>..] = [];
@@ -133,11 +142,13 @@ fn provider_profiles(collector: Collector&, plan: TargetPlan, process_status: i3
     let export_path = str(plan.tool_root, "/export.json");
     let merged = merge_profiles(tools, profiles, profdata, limits);
     if merged != ProviderError.None {
-        return fail_target(collector, plan, plan.target, process_status, error_text(merged));
+        return fail_target(collector, plan, plan.target, process_status,
+            provider_error_text(merged));
     }
     let exported = export_coverage(tools, plan.tool_binary[..], profdata, export_path, limits);
     if exported != ProviderError.None {
-        return fail_target(collector, plan, plan.target, process_status, error_text(exported));
+        return fail_target(collector, plan, plan.target, process_status,
+            provider_error_text(exported));
     }
     return true;
 }
@@ -153,12 +164,17 @@ fn map_target(collector: Collector&, plan: TargetPlan, process_status: i32,
     let parsed = parse_export(str(plan.tool_root, "/export.json"), input.parse);
     if parsed.error != ParseError.None {
         return fail_target(collector, plan, plan.target, process_status,
-            error_text(ProviderError.Parse));
+            provider_error_text(ProviderError.Parse));
     }
     for warning in parsed.warnings {
         warn_mapping(warning);
     }
     let mapped = map(parsed.symbols, input.index, input.mapping);
+    return emit_target(collector, plan, process_status, mapped, input.compiled.files[..]);
+}
+
+fn emit_target(collector: Collector&, plan: TargetPlan, process_status: i32,
+    mapped: MappingResult, files: const u8[:][:]) -> bool {
     if mapped.error != MappingError.None {
         return fail_target(collector, plan, plan.target, process_status, "symbol mapping failed");
     }
@@ -188,7 +204,7 @@ fn map_target(collector: Collector&, plan: TargetPlan, process_status: i32,
             backend: plan.backend,
             accuracy: selected.accuracy,
             status: status,
-            files: input.compiled.files[..],
+            files: files,
             functions: functions[..]
         });
     return true;
@@ -202,25 +218,114 @@ fn collectable(collector: Collector&, plan: TargetPlan, process_status: i32) -> 
         return true;
     }
     return fail_target(collector, plan, plan.target, process_status,
-        collection_error(plan.backend));
+        "coverage is unsupported for this compiler");
 }
 
-fn collect_gcov(collector: Collector&, plan: TargetPlan, process_status: i32) -> bool {
-    var storage: u8[>..] = [];
-    var files: const u8[:][>..] = [];
-    let scanned = gcov_scan(str(plan.tool_root, "/profiles"), storage, files);
+fn gcov_profiles(plan: TargetPlan, storage: u8[>..]&,
+    profiles: const u8[:][>..]&) -> const u8[:] {
+    let scanned = gcov_scan(str(plan.tool_root, "/profiles"), storage, profiles);
     if scanned != GcovScanError.None {
-        return fail_target(collector, plan, plan.target, process_status, gcov_scan_text(scanned));
+        return gcov_scan_text(scanned);
     }
-    if files.len == 0 {
-        return fail_target(collector, plan, plan.target, process_status,
-            "no gcov profile data was written");
+    if profiles.len == 0 {
+        return "no gcov profile data was written";
     }
-    return fail_target(collector, plan, plan.target, process_status,
-        collection_error(Backend.Gcov));
+    return "";
 }
 
-fn llvm_source_problem(project: const u8[:], entry: const u8[:], target: const u8[:],
+fn gcov_input(project: const u8[:], plan: TargetPlan, compiler_home: const u8[:],
+    input: GcovExportInput&) -> bool {
+    var resolved: u8[>..] = [];
+    if !project_path(project, compiler_home, resolved) {
+        return false;
+    }
+    input.tool.append(plan.gcov_tool[..]);
+    input.pairs_dir.append(str(plan.tool_root, "/gcov-pairs")[..]);
+    input.cache_root.append(resolved[..]);
+    input.object_root.append(plan.object_root[..]);
+    return true;
+}
+
+fn fail_gcov(collector: Collector&, plan: TargetPlan, process_status: i32,
+    message: const u8[:]) -> bool {
+    return fail_target(collector, plan, plan.target, process_status, message);
+}
+
+fn collect_gcov(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
+    process_status: i32, limits: process::Limits) -> bool {
+    var compiled_paths, source_names: u8[>..] = [], [];
+    var compiled_spans: CompiledSpan[>..] = [];
+    var source_functions: SourceFunction[>..] = [];
+    var compiled_files, mapped_files: const u8[:][>..] = [], [];
+    var compiled_warnings, source_warnings, mapping_warnings: Warning[>..] = [], [], [];
+    var export_warnings: Warning[>..] = [];
+    var export_storage: u8[>..] = [];
+    var compiled_targets: u8[>..] = [];
+    var symbol_spans: GcovSymbolSpan[>..] = [];
+    var symbol_names: u8[>..] = [];
+    var symbols: SymbolCount[>..] = [];
+    var mapped_functions: FunctionCoverage[>..] = [];
+    var profile_storage: u8[>..] = [];
+    var profiles: const u8[:][>..] = [];
+    var compiled = CompiledBuffers {
+        paths: compiled_paths,
+        spans: compiled_spans,
+        files: compiled_files,
+        warnings: compiled_warnings,
+        targets: compiled_targets
+    };
+    var index = SourceIndexBuffers {
+        functions: source_functions,
+        names: source_names,
+        warnings: source_warnings
+    };
+    var parse = GcovParseBuffers {
+        spans: symbol_spans,
+        names: symbol_names,
+        symbols: symbols
+    };
+    var mapping = MappingBuffers {
+        functions: mapped_functions,
+        files: mapped_files,
+        warnings: mapping_warnings
+    };
+    let profiles_problem = gcov_profiles(plan, profile_storage, profiles);
+    if profiles_problem.len > 0 {
+        return fail_gcov(collector, plan, process_status, profiles_problem);
+    }
+    var input = GcovExportInput {
+        ..
+    };
+    let problem = source_problem(collector.config.project, plan.entry, plan.target,
+        compiler_home, compiled, index);
+    if problem.len > 0 {
+        return fail_gcov(collector, plan, process_status, problem);
+    }
+    if !gcov_input(collector.config.project, plan, compiler_home, input) {
+        return fail_gcov(collector, plan, process_status,
+            "gcov object files are missing for the collected profiles");
+    }
+    let exported = gcov_export(input, profiles[..], limits, parse, export_warnings, export_storage);
+    if !report_export(collector, plan, process_status, exported, export_warnings[..]) {
+        return false;
+    }
+    let mapped = map(parse.symbols[..], index, mapping);
+    return emit_target(collector, plan, process_status, mapped, compiled.files[..]);
+}
+
+fn report_export(collector: Collector&, plan: TargetPlan, process_status: i32,
+    exported: GcovExportError, warnings: Warning[:]) -> bool {
+    for warning in warnings {
+        warn_mapping(warning);
+    }
+    if exported == GcovExportError.None {
+        return true;
+    }
+    fail_target(collector, plan, plan.target, process_status, gcov_export_text(exported));
+    return false;
+}
+
+fn source_problem(project: const u8[:], entry: const u8[:], target: const u8[:],
     compiler_home: const u8[:], compiled: CompiledBuffers&, index: SourceIndexBuffers&) -> const u8[:] {
     var generated: u8[>..] = [];
     if !find_generated_c(project, compiler_home, entry, generated) {
@@ -282,7 +387,7 @@ fn collect_llvm(collector: Collector&, plan: TargetPlan, compiler_home: const u8
         files: mapped_files,
         warnings: mapping_warnings
     };
-    let problem = llvm_source_problem(collector.config.project, plan.entry, plan.target,
+    let problem = source_problem(collector.config.project, plan.entry, plan.target,
         compiler_home, compiled, index);
     if problem.len > 0 {
         return fail_target(collector, plan, plan.target, process_status, problem);
@@ -302,7 +407,7 @@ fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
         return false;
     }
     if plan.backend == Backend.Gcov {
-        return collect_gcov(collector, plan, process_status);
+        return collect_gcov(collector, plan, compiler_home, process_status, limits);
     }
     if !provider_profiles(collector, plan, process_status, limits) {
         return false;

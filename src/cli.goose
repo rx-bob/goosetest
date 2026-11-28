@@ -183,7 +183,7 @@ fn execute_targets(
         write_stderr(str("ERROR: execution lock release: ", closed, "\n"));
         status = 2;
     }
-    let completion = coverage::finish(collector, status);
+    let completion = coverage::finish_report(collector, status);
     status = completion.status;
     print_target_summary(options, configuration, selected, results, status);
     if collector.config.enabled {

@@ -32,7 +32,7 @@ enum ProviderError {
     ProfileLimit,
 }
 
-fn error_text(value: ProviderError) -> const u8[:] {
+fn provider_error_text(value: ProviderError) -> const u8[:] {
     match value {
         None => {
             return "";

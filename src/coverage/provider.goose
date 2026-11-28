@@ -108,20 +108,6 @@ fn failure_text(status: ProbeStatus) -> const u8[:] {
     }
 }
 
-fn collection_error(backend: Backend) -> const u8[:] {
-    match backend {
-        Llvm => {
-            return "";
-        },
-        Gcov => {
-            return "gcov collection is not implemented";
-        },
-        Unknown => {
-            return "coverage is unsupported for this compiler";
-        },
-    }
-}
-
 fn lower_byte(byte: u8) -> u8 {
     if byte >= 'A' && byte <= 'Z' {
         return byte + 32;
