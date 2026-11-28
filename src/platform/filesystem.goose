@@ -9,6 +9,9 @@ let READ_LIMIT = -1000001;
 
 extern fn open_project(path: const u8[:]) -> i32 = "gt_fs_open_project";
 
+// Project roots alone may be symlinks; child lookups remain O_NOFOLLOW.
+extern fn open_root(path: const u8[:]) -> i32 = "gt_fs_open_root";
+
 extern fn close_project(fd: i32) -> i32 = "gt_fs_close_project";
 
 extern fn kind(fd: i32, name: const u8[:]) -> i32 = "gt_fs_kind";

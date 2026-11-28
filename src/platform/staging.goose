@@ -36,6 +36,13 @@ fn unlink_ephemeral(project: i32, name: const u8[:]) -> i32 {
     return unlink_ephemeral_native(project, name);
 }
 
+// --keep-generated retains the pair, so signal and explicit cleanup must leave it alone.
+extern fn keep_ephemeral_native() = "gt_stage_ephemeral_keep";
+
+fn keep_ephemeral() {
+    keep_ephemeral_native();
+}
+
 // Remove one stale cache artifact (binary or completion record) before compiling.
 extern fn reset_file_native(directory: i32, name: const u8[:]) -> i32 = "gt_stage_reset_file";
 

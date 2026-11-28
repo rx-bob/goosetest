@@ -38,6 +38,17 @@ int32_t gt_fs_open_project(gt_fs_slice path) {
     return fd < 0 ? -errno : fd;
 }
 
+// The project root may itself be a symlink (a shared checkout or a linked workspace). Only
+// this entry point resolves a final-component link; every child lookup stays descriptor-
+// relative with O_NOFOLLOW, and the workspace key still uses realpath.
+int32_t gt_fs_open_root(gt_fs_slice path) {
+    char name[PATH_MAX];
+    int error = copy_path(path, name, sizeof name, 0);
+    if (error) return -error;
+    int fd = open(name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    return fd < 0 ? -errno : fd;
+}
+
 int32_t gt_fs_close_project(int32_t fd) {
     return close(fd) < 0 ? -errno : 0;
 }

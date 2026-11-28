@@ -747,11 +747,28 @@ static int ephemeral_owned(int directory, const char *name) {
         error = EINVAL;
     } else {
         uint8_t head[sizeof(GT_EPHEMERAL_SENTINEL) - 1];
+        memset(head, 0, sizeof head);
         error = read_head(fd, head, sizeof head);
-        if (!error && memcmp(head, GT_EPHEMERAL_SENTINEL, sizeof head)) error = EEXIST;
+        // A short file cannot carry the sentinel; report it as a foreign file rather than a
+        // hardlink/special-file cause so the CLI diagnostic stays accurate.
+        if (error == EINVAL) error = EEXIST;
+        else if (!error && memcmp(head, GT_EPHEMERAL_SENTINEL, sizeof head)) error = EEXIST;
     }
     if (close(fd) < 0 && !error) error = errno;
     return error;
+}
+
+// A crash can leave a partial temp file before the sentinel is complete. The name is
+// reserved for this writer, so a regular single-link leftover is always reclaimed; a link or
+// special file is not ours to remove.
+static int ephemeral_reclaim_tmp(int directory) {
+    struct stat info;
+    if (fstatat(directory, GT_EPHEMERAL_TMP, &info, AT_SYMLINK_NOFOLLOW) < 0) {
+        return errno == ENOENT ? 0 : errno;
+    }
+    if (!S_ISREG(info.st_mode) || info.st_nlink != 1) return EEXIST;
+    if (unlinkat(directory, GT_EPHEMERAL_TMP, 0) < 0 && errno != ENOENT) return errno;
+    return 0;
 }
 
 static struct {
@@ -761,7 +778,12 @@ static struct {
     {-1, {0}}, {-1, {0}}, {-1, {0}}, {-1, {0}},
 };
 
+// --keep-generated owns the files after the build, so neither the signal path nor an
+// explicit cleanup may remove them while the flag is in effect for this run.
+static int ephemeral_keep;
+
 static void ephemeral_cleanup_all(void) {
+    if (ephemeral_keep) return;
     int saved = errno;
     for (int index = 0; index < GT_EPHEMERAL_SLOTS; ++index) {
         if (ephemeral_active[index].fd >= 0) {
@@ -842,6 +864,11 @@ void gt_stage_ephemeral_cleanup(void) {
     ephemeral_cleanup_all();
 }
 
+// The CLI calls this once it knows the run retains its ephemeral pair.
+void gt_stage_ephemeral_keep(void) {
+    ephemeral_keep = 1;
+}
+
 int32_t gt_stage_write_ephemeral(int32_t project, gt_stage_slice name_slice, gt_stage_slice source) {
     char name[GT_EPHEMERAL_NAME];
     int error = ephemeral_leaf(name_slice, name);
@@ -852,11 +879,8 @@ int32_t gt_stage_write_ephemeral(int32_t project, gt_stage_slice name_slice, gt_
     }
     error = ephemeral_owned(project, name);
     if (!error) {
-        // A crash may leave our own temp file behind; reclaim only a sentinel-owned one.
-        error = ephemeral_owned(project, GT_EPHEMERAL_TMP);
-        if (!error && unlinkat(project, GT_EPHEMERAL_TMP, 0) < 0 && errno != ENOENT) {
-            error = errno;
-        }
+        // A crash may leave our own temp file behind; reclaim it before the exclusive create.
+        error = ephemeral_reclaim_tmp(project);
     }
     if (!error) {
         int fd = openat(project, GT_EPHEMERAL_TMP,

@@ -93,6 +93,15 @@ fn test_workspace_resolution(outer: goosetest::Test&) {
     assert(dotted == first);
     assert(filesystem::close_project(dotted_fd) == 0);
 
+    // A symlinked project spelling reaches the same canonical workspace key.
+    let alias = str(scratch, "/alias");
+    assert(filesystem_support::symlink("project", alias) == 0);
+    var linked: u8[>..] = [];
+    let linked_fd = staging::workspace(alias, base, linked);
+    assert(linked_fd >= 0);
+    assert(linked == first);
+    assert(filesystem::close_project(linked_fd) == 0);
+
     var rejected: u8[>..] = [];
     assert(staging::workspace(project, "relative/cache", rejected) < 0);
     assert(rejected.len == 0);
@@ -175,6 +184,14 @@ fn test_ephemeral_refusals(outer: goosetest::Test&) {
         "// goosetest:ephemeral-v1\nstale tmp\n"));
     assert(staging::write_ephemeral(fd, ".goosetest_runner.goose",
         "// goosetest:ephemeral-v1\nreclaimed\n") == 0);
+    assert(!file_exists(str(project, "/.goosetest_runner.tmp")));
+
+    // A SIGKILL before the sentinel is complete leaves a short temp file; the reserved name
+    // is reclaimed on the next write instead of blocking every later run.
+    assert(delete_file(target));
+    assert(write_file(str(project, "/.goosetest_runner.tmp"), "partial"));
+    assert(staging::write_ephemeral(fd, ".goosetest_runner.goose",
+        "// goosetest:ephemeral-v1\nafter short tmp\n") == 0);
     assert(!file_exists(str(project, "/.goosetest_runner.tmp")));
 
     assert(write_file(str(project, "/link-target"), "// goosetest:ephemeral-v1\n"));

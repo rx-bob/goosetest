@@ -506,7 +506,7 @@ fn valid_build_input(options: arguments::Options&, configuration: config::Config
     if build.len == 0 {
         return true;
     }
-    let project = filesystem::open_project(options.project);
+    let project = filesystem::open_root(options.project);
     if project < 0 {
         write_stderr(str("ERROR: project directory for target build ", build, ": native error ",
             -project, "\n"));

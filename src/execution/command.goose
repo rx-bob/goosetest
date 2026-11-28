@@ -243,7 +243,7 @@ fn entry_hook(source: root_inputs::Hook) -> generation::EntryHook {
 // A self-host project keeps the goosetest facade at its own root, so the unqualified import
 // binds that facade instead of declaring a second package over the same directory.
 fn project_package(project: u8[:]) -> bool {
-    let fd = filesystem::open_project(project);
+    let fd = filesystem::open_root(project);
     if fd < 0 {
         return false;
     }
@@ -367,7 +367,7 @@ fn build_input(options: arguments::Options&, target: Target, main_build: const u
         out.append(main_build);
         return 0;
     }
-    let project = filesystem::open_project(options.project);
+    let project = filesystem::open_root(options.project);
     if project < 0 {
         write_stderr(str("ERROR: project directory for target build ", target.build,
             ": native error ", -project, "; run incomplete.\n"));
@@ -397,7 +397,7 @@ fn build_input(options: arguments::Options&, target: Target, main_build: const u
 // immediately after the build process returns.
 fn stage_ephemeral(options: arguments::Options&, output: generation::Output&, target: Target,
     build_source: const u8[:]) -> i32 {
-    let project = filesystem::open_project(options.project);
+    let project = filesystem::open_root(options.project);
     if project < 0 {
         write_stderr(str("ERROR: project directory for target ", target_label(target),
             ": native error ", -project, "; run incomplete.\n"));
@@ -409,8 +409,8 @@ fn stage_ephemeral(options: arguments::Options&, output: generation::Output&, ta
         let removed = staging::unlink_ephemeral(project, BUILDER_SIDECAR);
         if removed != 0 {
             write_stderr(str("ERROR: cannot remove stale ", BUILDER_SIDECAR, " for target ",
-                target_label(target), ": native error ", -removed, "; remove the file or configure ",
-                "a target build.\nRun incomplete.\n"));
+                target_label(target), ": native error ", -removed, ephemeral_cause(removed),
+                "; configure a target build or remove the file.\nRun incomplete.\n"));
             status = 2;
         }
     }
@@ -418,7 +418,8 @@ fn stage_ephemeral(options: arguments::Options&, output: generation::Output&, ta
         let written = staging::write_ephemeral(project, RUNNER_ENTRY, output.source[..]);
         if written != 0 {
             write_stderr(str("ERROR: cannot write ", RUNNER_ENTRY, " for target ",
-                target_label(target), ": native error ", -written, "; run incomplete.\n"));
+                target_label(target), ": native error ", -written, ephemeral_cause(written),
+                "; run incomplete.\n"));
             status = 2;
         }
     }
@@ -429,12 +430,15 @@ fn stage_ephemeral(options: arguments::Options&, output: generation::Output&, ta
         let written = staging::write_ephemeral(project, BUILDER_SIDECAR, sidecar[..]);
         if written != 0 {
             write_stderr(str("ERROR: cannot write ", BUILDER_SIDECAR, " for target ",
-                target_label(target), ": native error ", -written, "; run incomplete.\n"));
+                target_label(target), ": native error ", -written, ephemeral_cause(written),
+                "; run incomplete.\n"));
             status = 2;
         }
     }
     if status != 0 {
-        remove_pair(project, target);
+        // The primary refusal already names the cause; cleanup is best-effort from here.
+        staging::unlink_ephemeral(project, RUNNER_ENTRY);
+        staging::unlink_ephemeral(project, BUILDER_SIDECAR);
     }
     let closed = filesystem::close_project(project);
     if closed != 0 && status == 0 {
@@ -463,8 +467,33 @@ fn remove_pair(project: i32, target: Target) -> i32 {
     return status;
 }
 
+// --keep-generated owns the staged pair; otherwise a failure before the compiler starts must
+// still leave the project tree clean.
+fn discard_staged(options: arguments::Options&, target: Target) -> i32 {
+    if options.keep_generated {
+        return 0;
+    }
+    return unlink_ephemeral(options, target);
+}
+
+fn ephemeral_cause(error: i32) -> const u8[:] {
+    if error == -17 {
+        return ": the existing path is not a sentinel-owned regular file; move it aside or delete it";
+    }
+    if error == -62 {
+        return ": the path is a symlink; ephemeral files must be regular files";
+    }
+    if error == -22 {
+        return ": the path is a hardlink or special file; expected a single-link regular file";
+    }
+    if error == -24 {
+        return ": too many active ephemeral files; rerun without --keep-generated";
+    }
+    return "";
+}
+
 fn unlink_ephemeral(options: arguments::Options&, target: Target) -> i32 {
-    let project = filesystem::open_project(options.project);
+    let project = filesystem::open_root(options.project);
     if project < 0 {
         write_stderr(str("ERROR: project directory for ephemeral cleanup of target ",
             target_label(target), ": native error ", -project, "; run incomplete.\n"));
@@ -493,6 +522,7 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
                 coverage::TargetStatus.Failed, plan.error);
             write_stderr(str("ERROR: coverage probe for target ", target_label(target),
                 " was cancelled; run incomplete.\n"));
+            discard_staged(options, target);
             return Result {
                 status: 128 + plan.cancel_signal,
                 continue_allowed: false,
@@ -515,6 +545,7 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
         build_coverage) {
         write_stderr("ERROR: compiler cache path exceeds 4095 bytes; run incomplete.\n");
         record_cache_failure(collector, plan, target, "compiler cache path exceeds 4095 bytes");
+        discard_staged(options, target);
         return Result {
             status: 2,
             continue_allowed: true,
@@ -527,10 +558,15 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
             " for target ", target_label(target), "; check --cache-root and directory permissions. ",
             "Run incomplete.\n"));
         record_cache_failure(collector, plan, target, "cannot create the workspace cache directories");
+        discard_staged(options, target);
         return Result {
             status: 2,
             continue_allowed: true,
         };
+    }
+    if options.keep_generated {
+        // Keep both the normal and the signal path from removing the pair the user asked for.
+        staging::keep_ephemeral();
     }
     var argv: const u8[:][>..] = [];
     build::append_arguments(argv, options.compiler, RUNNER_ENTRY, execution.binary_path,
