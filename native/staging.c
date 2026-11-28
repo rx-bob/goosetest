@@ -296,6 +296,12 @@ int32_t gt_stage_create(gt_stage_slice path, gt_stage_slice entry) {
     return error ? -error : output;
 }
 
+// A second nonblocking lock attempt reports contention as EWOULDBLOCK so callers can leave
+// the active run's report alone instead of treating the failure as a staging defect.
+int32_t gt_stage_contended(int32_t error) {
+    return error == -EWOULDBLOCK ? 1 : 0;
+}
+
 // User-selected cache paths may be outside the project. Walk from the project or
 // filesystem root, creating only missing directories. Symlinked directory
 // components are allowed because paths such as /tmp commonly resolve through one.

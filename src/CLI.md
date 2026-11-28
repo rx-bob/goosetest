@@ -261,23 +261,39 @@ coverage failures warn and preserve the test status. All three flags require
 `test`. `SOURCE_DATE_EPOCH` fixes the report's `generated_at` so identical inputs
 render byte-identical JSON: decimal Unix seconds with no sign and no leading
 zeros, at most 253402300799 (the range the C compiler itself accepts). Any other
-value is a usage error with status 2 before any build, so a typo never fails
-inside the compiler. Without the variable `generated_at` is the wall clock, so
-two default runs differ only in that field; reproducible bytes require the fixed
-value. Per-target artifacts live under
+value, including a variable that is set but empty, is a usage error with status 2
+before any build, so a typo never fails inside the compiler. Without the variable
+`generated_at` is the wall clock, so two default runs differ only in that field;
+reproducible bytes require the fixed value. Per-target artifacts live under
 `goosetest_generated/coverage/<target-or-default>/<profile>/`, and only the
 current target's directory is cleaned before its build.
 
 A selected target that ends incomplete or cancelled records a failed coverage
-target with a deterministic error even when it failed before collection started,
-so the report's `incomplete` flag and target list stay consistent with the CLI
-summary. A `test` run that ends before the target loop (configuration, target
-resolution, discovery or mirror errors, generation, entry validation, zero-match
-selection, lock failure) replaces a previous report with
-the incomplete zero-function document and one `run_incomplete` warning; a run
-that produces no provider record at all (no target identity available) writes
-the `no_provider_data` variant instead. `--no-coverage` never writes or removes
-a report.
+target with a deterministic stage error even when it failed before collection
+started, so the report's `incomplete` flag and target list stay consistent with
+the CLI summary. The record's error
+names the deterministic stage that failed (test generation, artifact publication,
+stale artifact removal, compiler cache path, compiler cache creation, or the
+coverage plan's own diagnostic); the compiler and backend are recorded only when
+the coverage plan actually detected them. A `test` run that ends before the target
+loop (configuration, target resolution, discovery or mirror errors, generation,
+entry validation, zero-match selection, a lock setup or staging defect other than
+contention, or a usage error after the `test` command) replaces a previous report
+with the incomplete zero-function document and one `run_incomplete` warning; a
+run that produces no
+provider record at all (no target identity available) writes the `no_provider_data`
+variant instead. A usage error raised before the `test` command is recognized, or
+one that leaves the project path malformed (an empty `--project` value), cannot be
+attributed to a run and leaves the report untouched. When another
+`goosetest` run already holds the project lock, the aborted run warns and leaves
+the active run's report alone. `--no-coverage` never writes or removes a report.
+
+The CLI target summary reports execution state (passed, failed, incomplete,
+cancelled), while `targets[].status` in the report reports coverage state
+(complete, incomplete, failed, not run). The two axes are independent: a run whose
+coverage provider is unavailable can pass its tests while the report records its
+coverage target as failed, and `incomplete` then describes the coverage run rather
+than the test outcome.
 
 Status 0 means completed passing tests, 1 means ordinary assertion failures,
 and 2 means usage, validation, generation, artifacts, compiler, fatal runtime,

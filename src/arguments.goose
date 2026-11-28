@@ -350,6 +350,20 @@ fn timeout_seconds(value: u8[:]) -> i64 {
     return result;
 }
 
+// Report identity defaults for a run that ends before finish() can apply them, such as a
+// usage error after the test command. Length, not the "seen" flags, decides: a failed
+// option value leaves the flag set but the buffer empty, and the report still needs the
+// documented default path. finish() applies the same defaults for every parsed invocation,
+// so the two paths cannot write to different paths.
+fn report_defaults(options: Options&) {
+    if options.project.len == 0 {
+        options.project.append(".");
+    }
+    if options.coverage_output.len == 0 {
+        options.coverage_output.append("coverage/goose.json");
+    }
+}
+
 fn finish(options: Options&) {
     if options.error.len > 0 {
         return;
@@ -386,15 +400,10 @@ fn finish(options: Options&) {
         options.error = "filter and suite options require list or test";
         return;
     }
-    if !options.project_seen {
-        options.project.append(".");
-    }
     if !options.compiler_seen {
         options.compiler.append("goose");
     }
-    if !options.coverage_output_seen {
-        options.coverage_output.append("coverage/goose.json");
-    }
+    report_defaults(options);
 }
 
 fn help_text() -> const u8[:] {

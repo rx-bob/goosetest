@@ -162,6 +162,9 @@ struct PipelineOutcome {
     hits: i64 = 0,
     failed: bool = false,
     target_status: coverage::TargetStatus = coverage::TargetStatus.NotRun,
+    target_error: u8[..256] = [],
+    target_compiler: u8[..256] = [],
+    target_backend: coverage::Backend = coverage::Backend.Unknown,
 }
 
 fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> PipelineOutcome {
@@ -199,7 +202,11 @@ fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> PipelineO
         failed: collector.failure,
     };
     if collector.targets.len > 0 {
-        outcome.target_status = collector.targets[0].status;
+        let record = collector.targets[0];
+        outcome.target_status = record.status;
+        outcome.target_error.append(coverage::span_text(collector, record.error));
+        outcome.target_compiler.append(coverage::span_text(collector, record.compiler));
+        outcome.target_backend = record.backend;
     }
     return outcome;
 }
@@ -399,6 +406,68 @@ fn test_report_written_once(outer: goosetest::Test&) {
     assert(repeated.functions == 2);
     assert(repeated.covered == completion.covered);
     assert(repeated.path == completion.path);
+    assert(!file_exists(str(project[..], "/coverage/goose.json")));
+}
+
+// A stage failure after coverage::prepare keeps the prepared toolchain in the record and a
+// deterministic cause, instead of the generic pre-coverage text with an empty identity. The
+// default cache path is blocked by a regular file, so creation fails after the plan is ready.
+fn test_cache_failure_records_cause(outer: goosetest::Test&) {
+    let root = scenario(outer, "cache-failure");
+    let project = str(root, "/project");
+    prepare_project(project);
+    assert(make_dir(str(project, "/goosetest_generated/cache")));
+    assert(make_dir(str(project, "/goosetest_generated/cache/default")));
+    assert(write_file(str(project, "/goosetest_generated/cache/default/debug-coverage"), "blocked"));
+    let outcome = pipeline(project, root, true);
+    assert(outcome.status == 2);
+    assert(outcome.targets == 1);
+    assert(outcome.failed);
+    assert(outcome.target_status == coverage::TargetStatus.Failed);
+    assert(outcome.target_error[..] == "cannot create the compiler cache directory");
+    assert(outcome.target_compiler[..] == "/usr/bin/clang");
+    assert(outcome.target_backend == coverage::Backend.Llvm);
+}
+
+// A failed write must leave the collector unpublished so a retry can publish: this fails if
+// published is recorded before the write, or if the failed completion zeroes the counts.
+fn test_failed_write_retries(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "retry");
+    assert(write_file(str(project[..], "/coverage"), "blocked"));
+    var arena: u8[>..] = [];
+    var hits: coverage::HitRecord[>..] = [];
+    var files: coverage::Span[>..] = [];
+    var targets: coverage::TargetRecord[>..] = [];
+    var collector = coverage::new_collector(coverage::CollectorConfig {
+            enabled: true,
+            project: project[..],
+            output: "coverage/goose.json",
+            profile: "debug",
+        }, arena, hits, files, targets);
+    add_target(collector, "core", "core.goose");
+    let blocked = coverage::finish(collector, 0);
+    assert(!blocked.written);
+    assert(!collector.published);
+    assert(blocked.functions == 1);
+    assert(blocked.covered == 1);
+    assert(blocked.status == 0);
+    assert(!file_exists(str(project[..], "/coverage/goose.json")));
+    assert(delete_file(str(project[..], "/coverage")));
+    let retried = coverage::finish(collector, 0);
+    assert(retried.written);
+    assert(collector.published);
+    assert(retried.functions == 1);
+    assert(retried.covered == 1);
+    assert(retried.status == 0);
+    var report: u8[>..] = [];
+    assert(read_file(str(project[..], "/coverage/goose.json"), report));
+    assert(count_text(report[..], "\"name\":\"core\"") == 1);
+    // The successful retry is the first publication, so a further finish is a no-op.
+    assert(delete_file(str(project[..], "/coverage/goose.json")));
+    let repeated = coverage::finish(collector, 0);
+    assert(repeated.written);
+    assert(repeated.covered == retried.covered);
     assert(!file_exists(str(project[..], "/coverage/goose.json")));
 }
 

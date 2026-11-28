@@ -34,6 +34,29 @@ struct Execution {
     fd: i32,
 }
 
+// A target that fails before coverage preparation has no plan and no toolchain claim: the
+// report records the deterministic stage that failed, while stderr already carries the
+// detailed native or compiler error.
+fn record_stage_failure(collector: coverage::Collector&, target: Target, message: const u8[:]) {
+    if !collector.config.enabled {
+        return;
+    }
+    coverage::add_failure(collector, target_label(target), coverage::TargetStatus.Failed,
+        message, "", coverage::Backend.Unknown);
+}
+
+// Once coverage::prepare succeeded, the plan knows the real compiler and backend, so a later
+// stage failure (cache path or cache creation) is recorded with them instead of an empty
+// identity.
+fn record_cache_failure(collector: coverage::Collector&, plan: coverage::TargetPlan,
+    target: Target, message: const u8[:]) {
+    if !collector.config.enabled {
+        return;
+    }
+    coverage::add_plan_failure(collector, plan, target_label(target),
+        coverage::TargetStatus.Failed, message);
+}
+
 fn run_locked(options: arguments::Options&, manifest: discovery::Manifest&, audit: discovery::MirrorAudit&,
     target: Target, fd: i32, collector: coverage::Collector&) -> Result {
     var modules: generation::Module[>..] = [];
@@ -48,6 +71,7 @@ fn run_locked(options: arguments::Options&, manifest: discovery::Manifest&, audi
         }, options.fail_fast);
     if generation::status(output) != 0 {
         write_stderr(str("ERROR: generation: ", output.error, "\nRun incomplete; no tests executed.\n"));
+        record_stage_failure(collector, target, "test generation failed");
         return Result {
             status: 2,
             continue_allowed: true,
@@ -62,6 +86,7 @@ fn materialize(options: arguments::Options&, output: generation::Output&, fd: i3
     if published != 0 {
         write_stderr(str("ERROR: artifact publication for target ", target_label(target), ": ",
             published, "\nRun incomplete.\n"));
+        record_stage_failure(collector, target, "artifact publication failed");
         return Result {
             status: 2,
             continue_allowed: true,
@@ -81,6 +106,7 @@ fn materialize(options: arguments::Options&, output: generation::Output&, fd: i3
     if reset != 0 {
         write_stderr(str("ERROR: stale execution artifact removal for target ", target_label(target), ": ",
             reset, "\nRun incomplete.\n"));
+        record_stage_failure(collector, target, "stale execution artifact removal failed");
         return Result {
             status: 2,
             continue_allowed: true,
@@ -143,6 +169,7 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
     if !build::cache_home(compiler_home, options.cache_root, cache_key, options.profile,
         build_coverage) {
         write_stderr("ERROR: compiler cache path exceeds 4095 bytes; run incomplete.\n");
+        record_cache_failure(collector, plan, target, "compiler cache path exceeds 4095 bytes");
         return Result {
             status: 2,
             continue_allowed: true,
@@ -153,6 +180,7 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
         write_stderr(str("ERROR: compiler cache directory creation: ", -cache_ready,
             " for target ", target_label(target), "; check --cache-root and directory permissions. ",
             "Run incomplete.\n"));
+        record_cache_failure(collector, plan, target, "cannot create the compiler cache directory");
         return Result {
             status: 2,
             continue_allowed: true,

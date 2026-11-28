@@ -23,6 +23,23 @@ fn test_claimed_names(outer: goosetest::Test&) {
     assert(!file_exists(str(root, "/escape.goose")));
 }
 
+fn test_lock_contention(outer: goosetest::Test&) {
+    let root = selfhost_support::scratch(outer);
+    assert(write_file(str(root, "/goosetest_root.goose"), "// owned root\n"));
+    let held = staging::create(root);
+    assert(held >= 0);
+    let blocked = staging::create(root);
+    assert(blocked < 0);
+    assert(staging::contended(blocked));
+    assert(filesystem::close_project(held) == 0);
+    let retry = staging::create(root);
+    assert(retry >= 0);
+    assert(!staging::contended(retry));
+    assert(!staging::contended(0));
+    assert(!staging::contended(-2));
+    assert(filesystem::close_project(retry) == 0);
+}
+
 fn test_completion_bytes(outer: goosetest::Test&) {
     let root = selfhost_support::scratch(outer);
     assert(write_file(str(root, "/goosetest_root.goose"), "// owned root\n"));

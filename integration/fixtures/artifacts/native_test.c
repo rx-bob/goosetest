@@ -17,6 +17,7 @@ extern int32_t gt_stage_finish(int32_t, slice);
 extern int32_t gt_stage_reset(int32_t, slice, slice);
 extern int32_t gt_stage_completion(int32_t, slice, int32_t);
 extern int32_t gt_stage_verify_entry(int32_t, slice);
+extern int32_t gt_stage_contended(int32_t);
 
 static slice text(const char *value) { return (slice){(const uint8_t *)value, (int64_t)strlen(value)}; }
 
@@ -95,6 +96,9 @@ int main(int argc, char **argv) {
     int fd = gt_stage_create(text(argv[1]), text("goosetest_root.goose"));
     assert(fd >= 0);
     assert(gt_stage_create(text(argv[1]), text("goosetest_root.goose")) == -EWOULDBLOCK);
+    assert(gt_stage_contended(-EWOULDBLOCK) == 1);
+    assert(gt_stage_contended(-ENOENT) == 0);
+    assert(gt_stage_contended(0) == 0);
     assert(gt_stage_write(fd, text("case_0.goose"), text("one")) < 0);
     assert(gt_stage_prepare(fd, text("case_0.goose\n")) == 0);
     assert(gt_stage_write(fd, text("case_0.goose"), text("one")) == 0);

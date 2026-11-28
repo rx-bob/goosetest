@@ -190,7 +190,7 @@ Dir.mktmpdir('goosetest-artifacts-') do |temporary|
       sleep 0.02
     end
     before = artifact_snapshot(concurrent / 'goosetest_generated')
-    run_case.call(concurrent, 2, 'artifact'.b)
+    run_case.call(concurrent, 2, 'execution lock'.b)
     assert_equal(before, artifact_snapshot(concurrent / 'goosetest_generated'),
                  'concurrent invocation changed artifacts')
     process.signal(Signal.list.fetch('INT'))

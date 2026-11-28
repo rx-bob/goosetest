@@ -40,6 +40,16 @@ struct RenderInput {
 fn run(options: arguments::Options&) -> i32 {
     if options.error.len > 0 {
         write_stderr(str("ERROR: ", options.error, "\n", arguments::help_text()));
+        // A usage error after the test command is recognized is still a run that ends before
+        // any target, so it must not leave a previous successful report looking current. An
+        // error that occurs before the command token leaves the report untouched: the run
+        // cannot be attributed to test. A malformed --project value is also not attributable
+        // to a directory, so it never writes a report under an unrelated cwd.
+        if options.command == arguments::Command.Test
+            && (!options.project_seen || options.project.len > 0) {
+            arguments::report_defaults(options);
+            abandon_run(options, false);
+        }
         return 2;
     }
     if options.help {
@@ -68,15 +78,17 @@ fn run(options: arguments::Options&) -> i32 {
 }
 
 // The C compiler inherits SOURCE_DATE_EPOCH and rejects anything outside its own range, so
-// an invalid value would fail the build before the report could fall back. Validate the same
-// range here, once, as a usage error, so the diagnostic names the variable instead of a
-// compiler error. Other commands never build and never consult the variable.
+// an invalid value would fail the build before the report could fall back. Presence and
+// emptiness are separate: POSIX getenv returns an empty string for a set-but-empty variable,
+// and the compiler inherits that empty value, so only an unset variable is acceptable.
+// Validation happens once, as a usage error, so the diagnostic names the variable instead of
+// a compiler error. Other commands never build and never consult the variable.
 fn valid_epoch() -> bool {
     var raw: u8[>..] = [];
-    if !env("SOURCE_DATE_EPOCH", raw) || raw.len == 0 {
+    if !env("SOURCE_DATE_EPOCH", raw) {
         return true;
     }
-    if coverage::parse_epoch(raw[..]) >= 0 {
+    if raw.len > 0 && coverage::parse_epoch(raw[..]) >= 0 {
         return true;
     }
     write_stderr(str("ERROR: SOURCE_DATE_EPOCH must be a non-negative decimal integer of ",
@@ -173,7 +185,10 @@ fn execute_targets(
 ) -> i32 {
     let fd = create_execution_lock(options, configuration, selected, match_counts);
     if fd < 0 {
-        abandon_run(options, configuration.configured);
+        // Another run owns the lock and therefore its report: abort without replacing it.
+        if !staging::contended(fd) {
+            abandon_run(options, configuration.configured);
+        }
         return 2;
     }
     if !validate_selected_entries(configuration, selected, match_counts, fd) {
@@ -254,7 +269,9 @@ fn record_missing_targets(configuration: config::Configuration&, selected: i64[:
         if coverage::has_target(collector, label) {
             continue;
         }
-        // No toolchain was detected for this target, so no compiler or backend is claimed.
+        // Failures that reach a recording site carry their own bounded stage cause and the
+        // prepared plan's toolchain; this backstop covers a selected target that ends
+        // incomplete or cancelled without any record at all, so the report never omits it.
         let message: const u8[:] = if state == targets::State.Cancelled {
             "target was cancelled before coverage collection"
         } else {
@@ -269,7 +286,8 @@ fn record_missing_targets(configuration: config::Configuration&, selected: i64[:
 // place, looking current. With coverage enabled, publish the explicit incomplete zero-record
 // document instead (one run_incomplete warning plus the literal selection flags). The
 // no-identity fallback stays for callers that never know a target; --no-coverage never
-// writes or deletes anything.
+// writes or deletes anything. A run that loses the execution lock to an active run must not
+// call this: the active run owns the report.
 fn abandon_run(options: arguments::Options&, configured: bool) {
     if options.command != arguments::Command.Test || options.no_coverage {
         return;
@@ -306,6 +324,11 @@ fn create_execution_lock(options: arguments::Options&, configuration: config::Co
     let first_target = selected_target(configuration, first_target_index);
     let fd = staging::create(options.project, first_target.entry);
     if fd < 0 {
+        if staging::contended(fd) {
+            write_stderr(
+                "ERROR: another goosetest run holds the execution lock; this run is incomplete and leaves the active run's coverage report untouched.\n");
+            return fd;
+        }
         write_stderr(str("ERROR: execution lock, entry validation, or generated artifacts for target ",
             target_label(first_target),
             ": native error ", -fd, "; run incomplete.\n"));

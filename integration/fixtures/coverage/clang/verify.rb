@@ -447,8 +447,13 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
                               'sibling target status')
   FixtureSupport.assert_equal('failed', blocked_targets.fetch('extra')['status'],
                               'pre-coverage failed status')
-  FixtureSupport.assert_equal('target did not reach coverage collection',
-                              blocked_targets.fetch('extra')['error'], 'pre-coverage target error')
+  FixtureSupport.assert_equal('cannot create the compiler cache directory',
+                              blocked_targets.fetch('extra')['error'],
+                              'pre-coverage target stage cause')
+  FixtureSupport.assert(blocked_targets.fetch('extra')['compiler'] != '',
+                        'pre-coverage record dropped the prepared compiler')
+  FixtureSupport.assert_equal('llvm', blocked_targets.fetch('extra')['backend'],
+                              'pre-coverage record dropped the prepared backend')
   FixtureSupport.assert_equal(4, blocked_report['summary']['functions'],
                               'pre-coverage run lost sibling data')
   FixtureSupport.assert_equal(2, blocked_report['summary']['covered'],
@@ -478,6 +483,10 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
                               'all-target records missing')
   FixtureSupport.assert(blocked_all_report['targets'].all? { |entry| entry['status'] == 'failed' },
                         'all-target statuses')
+  FixtureSupport.assert(
+    blocked_all_report['targets'].all? { |entry| entry['error'] == 'cannot create the compiler cache directory' },
+    'all-target stage causes'
+  )
   FixtureSupport.assert_equal(0, blocked_all_report['summary']['functions'],
                               'all-target denominator')
   FixtureSupport.assert(blocked_all_report['files'].empty?, 'all-target files')
@@ -554,6 +563,53 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal('run_incomplete', zero_report['warnings'].first['code'],
                               'zero-match warning code')
 
+  # A usage error after the test command is recognized replaces the stale report too; an
+  # error before the command cannot be attributed to a run and leaves the report untouched.
+  usage_warm = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                          chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert(usage_warm.status.zero?, 'usage warm run failed', usage_warm.stderr)
+  FixtureSupport.assert_equal(false, FixtureSupport.json_load(stale_path)['incomplete'],
+                              'usage warm report not complete')
+  duplicate = FixtureSupport.run_capture(
+    [cli, 'test', '--project', stale_project, '--target', 'core', '--target', 'core'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, duplicate.status, 'duplicate target status')
+  FixtureSupport.assert_includes(duplicate.stderr, '--target name may occur only once',
+                                 'duplicate target diagnostic')
+  duplicate_report = FixtureSupport.json_load(stale_path)
+  FixtureSupport.assert_equal(true, duplicate_report['incomplete'],
+                              'duplicate target left the stale report')
+  FixtureSupport.assert(duplicate_report['targets'].empty?, 'duplicate target claimed targets')
+  FixtureSupport.assert_equal(1, duplicate_report['warnings'].length,
+                              'duplicate target warning count')
+  FixtureSupport.assert_equal('run_incomplete', duplicate_report['warnings'].first['code'],
+                              'duplicate target warning code')
+
+  # While another run holds the project lock, an aborted run must not replace that run's
+  # report: it warns and leaves the document alone.
+  lock_warm = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                         chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert(lock_warm.status.zero?, 'lock warm run failed', lock_warm.stderr)
+  locked_digest = FixtureSupport.digest(stale_path)
+  lock = File.open(stale_project.to_s, File::RDONLY)
+  FixtureSupport.assert_equal(0, lock.flock(File::LOCK_EX | File::LOCK_NB),
+                              'could not hold the project lock')
+  begin
+    contended = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                           chdir: root, env: reproducible, timeout: 600)
+  ensure
+    lock.flock(File::LOCK_UN)
+    lock.close
+  end
+  FixtureSupport.assert_equal(2, contended.status, 'lock contention status')
+  FixtureSupport.assert_includes(contended.stderr, 'another goosetest run holds the execution lock',
+                                 'lock contention diagnostic')
+  FixtureSupport.assert_equal(locked_digest, FixtureSupport.digest(stale_path),
+                              'lock contention replaced the active report')
+  FixtureSupport.assert(!contended.stderr.include?('WARNING: coverage run_incomplete'),
+                        'lock contention wrote an abort warning')
+
   # Default runs are byte-identical apart from generated_at; reproducible bytes require a
   # fixed SOURCE_DATE_EPOCH (the union block above already proved that case).
   default_one = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
@@ -574,7 +630,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   # SOURCE_DATE_EPOCH is validated to the compiler's own range before any build, so a typo
   # reports a usage error instead of failing inside clang.
   epoch_project = materialize.call('epoch-project')
-  { 'abc' => 2, '-1' => 2, '01700000000' => 2, '253402300800' => 2 }.each do |value, status|
+  { 'abc' => 2, '-1' => 2, '' => 2, '01700000000' => 2, '253402300800' => 2 }.each do |value, status|
     epoch_run = FixtureSupport.run_capture(
       [cli, 'test', '--project', epoch_project],
       chdir: root, env: coverage_env.merge('SOURCE_DATE_EPOCH' => value), timeout: 600

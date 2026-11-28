@@ -15,6 +15,14 @@ fn create(project: const u8[:], entry: const u8[:] = "goosetest_root.goose") -> 
     return create_native(project, entry);
 }
 
+// Distinguish another run's lock (EWOULDBLOCK) from a staging defect, so an aborted second
+// run never replaces the document the active run owns.
+extern fn contended_native(error: i32) -> i32 = "gt_stage_contended";
+
+fn contended(error: i32) -> bool {
+    return contended_native(error) != 0;
+}
+
 // Validate another authored entry while retaining the invocation's project lock.
 extern fn verify_entry_native(fd: i32, entry: const u8[:]) -> i32 = "gt_stage_verify_entry";
 

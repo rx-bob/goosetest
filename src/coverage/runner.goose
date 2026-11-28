@@ -56,9 +56,11 @@ fn summary_line(covered: i64, functions: i64, path: const u8[:]) -> u8[>..] {
 
 // SOURCE_DATE_EPOCH (Unix seconds) makes a report reproducible for identical inputs.
 // The C compiler rejects epochs above 253402300799 and the report must never pin a time the
-// compiler would refuse, so the parser accepts exactly the compiler's range: plain decimal
-// digits only (no sign, spaces or leading zeros) up to MAX_EPOCH. The CLI validates the
-// variable before any build, which keeps a typo from failing inside the compiler.
+// compiler would refuse, so the parser accepts the same bounded range in canonical form:
+// plain decimal digits only, no sign, spaces or leading zeros, up to MAX_EPOCH. Leading
+// zeros are rejected for canonical output even though clang tolerates them. The CLI validates
+// the variable (including a set-but-empty value) before any build, which keeps a typo from
+// failing inside the compiler.
 let MAX_EPOCH: i64 = 253402300799;
 
 fn parse_epoch(value: const u8[:]) -> i64 {
@@ -86,7 +88,9 @@ fn epoch_seconds(configured: i64) -> i64 {
         return configured;
     }
     // Without a valid override the report uses the wall clock, so two default runs differ
-    // only in generated_at. Byte-identical output requires a fixed SOURCE_DATE_EPOCH.
+    // only in generated_at. Byte-identical output requires a fixed SOURCE_DATE_EPOCH. The CLI
+    // rejects a set-but-empty value before any run, so this fallback only serves direct
+    // callers that never went through argument validation.
     var raw: u8[>..] = [];
     if env("SOURCE_DATE_EPOCH", raw) && raw.len > 0 {
         let parsed = parse_epoch(raw[..]);

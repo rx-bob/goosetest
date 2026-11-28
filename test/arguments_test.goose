@@ -34,6 +34,23 @@ fn test_defaults(outer: goosetest::Test&) {
     assert(options.command == arguments::Command.CheckMirror);
 }
 
+// A usage error stops finish() before its defaults, so the CLI asks for the report defaults
+// explicitly; the same documented paths must still apply.
+fn test_report_defaults_after_error(outer: goosetest::Test&) {
+    let values: const u8[:][5] = ["test", "--target", "core", "--target", "core"];
+    var project: u8[>..] = [];
+    var options = arguments::new_options(project);
+    for value in values {
+        arguments::consume(options, value);
+    }
+    assert(options.error.len > 0);
+    arguments::finish(options);
+    assert(project.len == 0);
+    arguments::report_defaults(options);
+    assert(project == ".");
+    assert(options.coverage_output == "coverage/goose.json");
+}
+
 fn test_invalid(outer: goosetest::Test&) {
     invalid(["check-mirror", "--filter", "x"]);
     invalid(["test", "list"]);
