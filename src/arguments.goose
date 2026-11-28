@@ -425,9 +425,9 @@ check-mirror  Validate full layout and declarations; report file correspondence.
 --target NAME                 Select a configured target; repeatable. --target all selects all.
 --compiler PATH                Test compiler executable; default goose, resolved through PATH.
 --profile debug|optimized      Compiler profile for test; default debug.
---cache-root PATH              Test compiler cache root; default generated/cache.
+--cache-root PATH              Test workspace cache base; default GOOSETEST_CACHE or user cache.
 --offline                      Test only: do not fetch missing compiler dependencies.
---cache-root is relative to --project; compiler GOOSE_HOME adds target/profile.
+The cache base may be relative to --project; the per-project key is sha256(realpath(project)).
 --compile-timeout-seconds N     Compilation deadline; default 120 seconds.
 --run-timeout-seconds N         Execution deadline; default 120 seconds.
 Timeouts accept integers 1 through 86400; termination grace is 1 second.
@@ -446,7 +446,7 @@ Filter text is at most 4096 bytes; an explicit empty filter matches all IDs.
 Legacy layout requires src/ and test/ mirrors; integration/ is optional.
 Configured projects declare test roots and strict/off mirror policy in goosetest.json.
 Each admitted suite needs a test; configured ordinary helpers stay importable but are not discovered.
-Put legacy helpers in test_support/. Root entries/facades and generated output are not audited.
+Put shared helpers in test_support/. No authored root entry is required or audited; the ephemeral runner is never discovered.
 Selection never weakens discovery or typechecking within a selected target. list and check-mirror never compile or run tests.
 Configured target names are sorted bytewise for output and execution. Unselected target roots and sidecars are not compiled.
 Only @DisplayName and @Disabled metadata are supported; disabled cases compile but never execute.
