@@ -14,7 +14,7 @@ fn load(configuration: Configuration&, project: u8[:]) -> i32 {
         configuration.error = "configuration storage must be empty";
         return 2;
     }
-    let fd = filesystem::open_project(project);
+    let fd = filesystem::open_root(project);
     if fd < 0 {
         configuration.error = "cannot open project directory";
         configuration.field = "goosetest.json";

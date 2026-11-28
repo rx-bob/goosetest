@@ -29,7 +29,7 @@ fn scan(inventory: Inventory&, project: u8[:]) {
     if inventory.error != Error.None {
         return;
     }
-    let fd = filesystem::open_project(project);
+    let fd = filesystem::open_root(project);
     if fd < 0 {
         fail(inventory, Error.OpenProject, project, -(fd as i64));
         return;
@@ -67,7 +67,7 @@ fn scan_configured(
     if inventory.error != Error.None {
         return;
     }
-    let fd = filesystem::open_project(project);
+    let fd = filesystem::open_root(project);
     if fd < 0 {
         fail(inventory, Error.OpenProject, project, -(fd as i64));
         return;

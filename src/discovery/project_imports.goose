@@ -99,7 +99,7 @@ fn harvest(imports: Imports&, project: u8[:]) {
     assert(!imports.harvested);
     assert(imports.error == Issue.None);
     imports.harvested = true;
-    let fd = filesystem::open_project(project);
+    let fd = filesystem::open_root(project);
     if fd < 0 {
         fail(imports, Issue.OpenProject, -fd);
         return;
