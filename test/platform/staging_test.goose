@@ -194,8 +194,18 @@ fn test_ephemeral_refusals(outer: goosetest::Test&) {
         "// goosetest:ephemeral-v1\nafter short tmp\n") == 0);
     assert(!file_exists(str(project, "/.goosetest_runner.tmp")));
 
-    assert(write_file(str(project, "/link-target"), "// goosetest:ephemeral-v1\n"));
+    // A hardlink at the reserved name has another owner and is never replaced or deleted.
+    assert(write_file(str(project, "/hard-target"), "// goosetest:ephemeral-v1\nshared\n"));
     assert(delete_file(target));
+    assert(filesystem_support::hardlink(str(project, "/hard-target"), target) == 0);
+    assert(staging::write_ephemeral(fd, ".goosetest_runner.goose",
+        "// goosetest:ephemeral-v1\nthrough hardlink\n") != 0);
+    assert(staging::unlink_ephemeral(fd, ".goosetest_runner.goose") != 0);
+    assert(file_exists(target));
+    assert(delete_file(target));
+    assert(delete_file(str(project, "/hard-target")));
+
+    assert(write_file(str(project, "/link-target"), "// goosetest:ephemeral-v1\n"));
     assert(filesystem_support::symlink("link-target", target) == 0);
     assert(staging::write_ephemeral(fd, ".goosetest_runner.goose",
         "// goosetest:ephemeral-v1\nthrough link\n") != 0);

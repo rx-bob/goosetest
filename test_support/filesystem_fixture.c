@@ -27,6 +27,14 @@ int32_t gt_test_symlink(gt_test_slice target, gt_test_slice path) {
     return symlink(source, destination) < 0 ? -errno : 0;
 }
 
+int32_t gt_test_hardlink(gt_test_slice target, gt_test_slice path) {
+    char source[PATH_MAX], destination[PATH_MAX];
+    int error = copy_path(target, source);
+    if (!error) error = copy_path(path, destination);
+    if (error) return -error;
+    return link(source, destination) < 0 ? -errno : 0;
+}
+
 int32_t gt_test_chmod(gt_test_slice path, int32_t mode) {
     char name[PATH_MAX];
     int error = copy_path(path, name);

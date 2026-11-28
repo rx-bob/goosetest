@@ -8,6 +8,8 @@ import src.discovery.model;
 
 extern fn symlink(target: const u8[:], path: const u8[:]) -> i32 = "gt_test_symlink";
 
+extern fn hardlink(target: const u8[:], path: const u8[:]) -> i32 = "gt_test_hardlink";
+
 extern fn chmod(path: const u8[:], mode: i32) -> i32 = "gt_test_chmod";
 
 extern fn mode(path: const u8[:]) -> i32 = "gt_test_mode";
