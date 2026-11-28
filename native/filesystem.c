@@ -177,3 +177,15 @@ int32_t gt_fs_executable_path(gs_rref out) {
     gs_bld_append(out, path, (int64_t)strlen(path));
     return 0;
 }
+
+// Resolve a project or working-directory spelling to the absolute path used in generated
+// imports, so a relative --project never embeds a cwd-relative source.
+int32_t gt_fs_canonical(gt_fs_slice path, gs_rref out) {
+    char name[PATH_MAX];
+    int error = copy_path(path, name, sizeof name, 0);
+    if (error) return -error;
+    char resolved[PATH_MAX];
+    if (!realpath(name, resolved)) return -errno;
+    gs_bld_append(out, resolved, (int64_t)strlen(resolved));
+    return 0;
+}

@@ -8,6 +8,8 @@ import goosetest;
 import src.arguments;
 import src.coverage.collector;
 import src.execution.command;
+import src.execution.outcome;
+import src.execution.pipeline;
 import src.generation.model;
 import src.platform.process;
 import test_support.filesystem;
@@ -26,15 +28,15 @@ fn test_normal_status(outer: goosetest::Test&) {
         reaped: true,
         ..
     };
-    assert(command::stage_status(result, false) == 0);
-    assert(command::stage_status(result, true) == 0);
+    assert(outcome::stage_status(result, false) == 0);
+    assert(outcome::stage_status(result, true) == 0);
     result.exit_code = 1;
-    assert(command::stage_status(result, false) == 2);
-    assert(command::stage_status(result, true) == 1);
+    assert(outcome::stage_status(result, false) == 2);
+    assert(outcome::stage_status(result, true) == 1);
     for code in[2, 7, 127, 255] {
         result.exit_code = code;
-        assert(command::stage_status(result, false) == 2);
-        assert(command::stage_status(result, true) == 2);
+        assert(outcome::stage_status(result, false) == 2);
+        assert(outcome::stage_status(result, true) == 2);
     }
 }
 
@@ -46,8 +48,8 @@ fn test_incomplete_outcomes(outer: goosetest::Test&) {
             exit_code: 0,
             ..
         };
-        assert(command::stage_status(result, false) == 2);
-        assert(command::stage_status(result, true) == 2);
+        assert(outcome::stage_status(result, false) == 2);
+        assert(outcome::stage_status(result, true) == 2);
     }
 }
 
@@ -60,10 +62,10 @@ fn test_cleanup_errors(outer: goosetest::Test&) {
         cleanup_error: 5,
         ..
     };
-    assert(command::stage_status(result, true) == 2);
+    assert(outcome::stage_status(result, true) == 2);
     result.cleanup_error = 0;
     result.reaped = false;
-    assert(command::stage_status(result, true) == 2);
+    assert(outcome::stage_status(result, true) == 2);
 }
 
 fn test_cancellation(outer: goosetest::Test&) {
@@ -76,8 +78,8 @@ fn test_cancellation(outer: goosetest::Test&) {
             reaped: true,
             ..
         };
-        assert(command::stage_status(result, false) == 128 + signal);
-        assert(command::stage_status(result, true) == 128 + signal);
+        assert(outcome::stage_status(result, false) == 128 + signal);
+        assert(outcome::stage_status(result, true) == 128 + signal);
     }
 }
 
@@ -88,15 +90,15 @@ fn test_continue_requires_cleanup_and_reaping(outer: goosetest::Test&) {
         reaped: true,
         ..
     };
-    assert(command::process_clean(result));
+    assert(outcome::process_clean(result));
     result.cleanup_error = 5;
-    assert(!command::process_clean(result));
+    assert(!outcome::process_clean(result));
     result.cleanup_error = 0;
     result.reaped = false;
-    assert(!command::process_clean(result));
+    assert(!outcome::process_clean(result));
     result.outcome = process::Outcome.Cancelled;
     result.reaped = true;
-    assert(!command::process_clean(result));
+    assert(!outcome::process_clean(result));
 }
 
 // The coverage run-end classification follows the final CLI status so a partial report
@@ -109,16 +111,16 @@ fn test_run_end_classification(outer: goosetest::Test&) {
         reaped: true,
         ..
     };
-    assert(command::run_end(result, 0) == coverage::RunEnd.Completed);
-    assert(command::run_end(result, 1) == coverage::RunEnd.Completed);
-    assert(command::run_end(result, 2) == coverage::RunEnd.Failed);
+    assert(outcome::run_end(result, 0) == coverage::RunEnd.Completed);
+    assert(outcome::run_end(result, 1) == coverage::RunEnd.Completed);
+    assert(outcome::run_end(result, 2) == coverage::RunEnd.Failed);
     result.outcome = process::Outcome.Deadline;
-    assert(command::run_end(result, 2) == coverage::RunEnd.Deadline);
+    assert(outcome::run_end(result, 2) == coverage::RunEnd.Deadline);
     result.outcome = process::Outcome.Cancelled;
     result.signal = 2;
-    assert(command::run_end(result, 130) == coverage::RunEnd.Cancelled);
+    assert(outcome::run_end(result, 130) == coverage::RunEnd.Cancelled);
     result.outcome = process::Outcome.Exited;
-    assert(command::run_end(result, 130) == coverage::RunEnd.Cancelled);
+    assert(outcome::run_end(result, 130) == coverage::RunEnd.Cancelled);
 }
 
 // ---- Ephemeral runner lifecycle -------------------------------------------------------
@@ -265,19 +267,19 @@ fn test_stage_and_unlink_pair(outer: goosetest::Test&) {
     var output = generation::new_output(source, errors);
     output.source.append(RUNNER_SOURCE);
     let target = target_for("", "", workspace_path[..]);
-    assert(command::stage_ephemeral(options, output, target, "") == 0);
+    assert(pipeline::stage_ephemeral(options, output, target, "") == 0);
     assert(file_exists(str(project_path, "/", ENTRY)));
     var build_source: u8[>..] = [];
     build_source.append("c_sources = [];\n");
-    assert(command::stage_ephemeral(options, output, target, build_source[..]) == 0);
+    assert(pipeline::stage_ephemeral(options, output, target, build_source[..]) == 0);
     var sidecar: u8[>..] = [];
     assert(read_file(str(project_path, "/", SIDECAR), sidecar));
     assert(sidecar.len > SENTINEL.len);
     assert(sidecar[0..SENTINEL.len] == SENTINEL);
     // A pure-Goose target after a native one drops the previous sidecar.
-    assert(command::stage_ephemeral(options, output, target, "") == 0);
+    assert(pipeline::stage_ephemeral(options, output, target, "") == 0);
     assert(!file_exists(str(project_path, "/", SIDECAR)));
-    assert(command::unlink_ephemeral(options, target) == 0);
+    assert(pipeline::unlink_ephemeral(options, target) == 0);
     assert(!file_exists(str(project_path, "/", ENTRY)));
     assert(!file_exists(str(project_path, "/", SIDECAR)));
 }
@@ -298,7 +300,7 @@ fn test_build_unlinks_before_execution(outer: goosetest::Test&) {
     var output = generation::new_output(source, errors);
     output.source.append(RUNNER_SOURCE);
     let target = target_for("", "", workspace_path[..]);
-    assert(command::stage_ephemeral(options, output, target, "") == 0);
+    assert(pipeline::stage_ephemeral(options, output, target, "") == 0);
     var binary: u8[>..] = [];
     binary = str(project_path, "/tests");
     let result = build_into(options, execution_for(target, workspace_path[..], binary[..],
@@ -321,7 +323,7 @@ fn build_into(options: arguments::Options&, execution: command::Execution) -> co
     var targets: coverage::TargetRecord[>..] = [];
     var collector = coverage::new_collector(coverage::CollectorConfig {
         }, arena, hits, files, targets);
-    return command::build_and_execute(options, execution, collector, coverage::TargetPlan {
+    return pipeline::build_and_execute(options, execution, collector, coverage::TargetPlan {
             ..
         });
 }
@@ -339,7 +341,7 @@ fn test_compile_failure_cleanup(outer: goosetest::Test&) {
     var output = generation::new_output(source, errors);
     output.source.append(RUNNER_SOURCE);
     let target = target_for("", "", workspace_path[..]);
-    assert(command::stage_ephemeral(options, output, target, "") == 0);
+    assert(pipeline::stage_ephemeral(options, output, target, "") == 0);
     var binary: u8[>..] = [];
     binary = str(project_path, "/tests");
     var completion: u8[>..] = [];
@@ -364,7 +366,7 @@ fn test_keep_generated_retains_pair(outer: goosetest::Test&) {
     var output = generation::new_output(source, errors);
     output.source.append(RUNNER_SOURCE);
     let target = target_for("", "", workspace_path[..]);
-    assert(command::stage_ephemeral(options, output, target, "") == 0);
+    assert(pipeline::stage_ephemeral(options, output, target, "") == 0);
     var binary: u8[>..] = [];
     binary = str(project_path, "/tests");
     var completion: u8[>..] = [];
@@ -391,7 +393,7 @@ fn test_missing_completion_is_incomplete(outer: goosetest::Test&) {
     var output = generation::new_output(source, errors);
     output.source.append(RUNNER_SOURCE);
     let target = target_for("", "", workspace_path[..]);
-    assert(command::stage_ephemeral(options, output, target, "") == 0);
+    assert(pipeline::stage_ephemeral(options, output, target, "") == 0);
     var binary: u8[>..] = [];
     binary = str(project_path, "/tests");
     let result = build_into(options, execution_for(target, workspace_path[..], binary[..],
@@ -419,12 +421,12 @@ fn test_build_sidecar_does_not_leak_between_targets(outer: goosetest::Test&) {
     var build_source: u8[>..] = [];
     build_source.append("c_sources = [];\n");
     let native = target_for("alpha", "", workspace_path[..]);
-    assert(command::stage_ephemeral(options, output, native, build_source[..]) == 0);
+    assert(pipeline::stage_ephemeral(options, output, native, build_source[..]) == 0);
     let native_result = build_into(options, execution_for(native, workspace_path[..],
         binary[..], completion[..]));
     assert(native_result.status == 0);
     let goose_only = target_for("beta", "", workspace_path[..]);
-    assert(command::stage_ephemeral(options, output, goose_only, "") == 0);
+    assert(pipeline::stage_ephemeral(options, output, goose_only, "") == 0);
     let goose_result = build_into(options, execution_for(goose_only, workspace_path[..],
         binary[..], completion[..]));
     assert(goose_result.status == 0);

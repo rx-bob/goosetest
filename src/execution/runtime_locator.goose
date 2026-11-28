@@ -67,8 +67,20 @@ fn search(request: Request, directory: u8[>..]&, diagnostic: u8[>..]&) -> bool {
             return true;
         }
     }
-    if request.workdir.len > 0 && checkout(request.workdir, directory) {
-        return true;
+    if request.workdir.len > 0 {
+        // Relative and ./ spellings are embedded in the generated import, so resolve them
+        // against the real working directory; absolute spellings stay as the user wrote them.
+        if request.workdir[0] == '/' {
+            if checkout(request.workdir, directory) {
+                return true;
+            }
+        } else {
+            var workdir: u8[>..] = [];
+            if filesystem::canonical(request.workdir, workdir) == 0
+                && checkout(workdir[..], directory) {
+                return true;
+            }
+        }
     }
     report(request, known, executable, native_error, diagnostic);
     return false;

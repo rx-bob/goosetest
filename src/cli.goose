@@ -18,6 +18,7 @@ import src.discovery.model;
 import src.discovery.paths;
 import src.discovery.selection;
 import src.execution.command;
+import src.execution.pipeline;
 import src.execution.targets;
 import src.platform.filesystem;
 import src.platform.staging;
@@ -540,8 +541,10 @@ fn render_target(
     var manifest = discovery::new_manifest(suites, cases, text, error_path);
     discovery::set_target_name(manifest, input.target.name);
     discovery::inspect_project(audit, manifest, inventory, input.target_index);
-    return command::run_locked(options, manifest, audit, configuration, input.target_index,
-        input.target, collector);
+    return pipeline::run_locked(options, command::MirrorInputs {
+            manifest: manifest,
+            audit: audit,
+        }, configuration, input.target_index, input.target, collector);
 }
 
 fn render_report_target(

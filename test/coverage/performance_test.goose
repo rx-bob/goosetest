@@ -15,6 +15,7 @@ import src.coverage.source_index;
 import src.coverage.source_index_io;
 import src.discovery.model;
 import src.execution.command;
+import src.execution.pipeline;
 import src.platform.filesystem;
 import src.platform.staging;
 import test_support.filesystem;
@@ -194,7 +195,7 @@ fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> PipelineO
     binary = str(project[..], "/tests");
     var completion: u8[>..] = [];
     completion = str(project[..], "/completion");
-    let result = command::build_and_execute(options, command::Execution {
+    let result = pipeline::build_and_execute(options, command::Execution {
             target: command::Target {
                 name: "",
                 build: "",

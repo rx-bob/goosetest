@@ -34,3 +34,9 @@ extern fn missing(result: i32) -> i32 = "gt_fs_missing";
 // Appends the canonical absolute path of the running executable; negative POSIX errno on
 // failure. The path is resolved once by realpath, so callers walk real parent directories.
 extern fn executable_path(out: u8[>..]&) -> i32 = "gt_fs_executable_path";
+
+extern fn canonical_native(path: const u8[:], out: u8[>..]&) -> i32 = "gt_fs_canonical";
+
+fn canonical(path: u8[:], out: u8[>..]&) -> i32 {
+    return canonical_native(path, out);
+}

@@ -214,6 +214,24 @@ fn test_candidate_validation(outer: goosetest::Test&) {
 }
 
 // The walk starts at the executable's own directory and stops at the nearest usable checkout.
+fn test_relative_workdir(outer: goosetest::Test&) {
+    // The test process runs at the repository root, so "." and a project-relative spelling
+    // must both resolve to the same absolute checkout that owns goosetest.goose.
+    let root = resolve_directory(runtime_locator::Request {
+            executable: "/bin/true",
+            workdir: ".",
+        });
+    assert(root.len > 1);
+    assert(root[0] == '/');
+    var facade: u8[>..] = [];
+    assert(read_file(str(root, "/goosetest.goose"), facade));
+    let project = resolve_directory(runtime_locator::Request {
+            executable: "/bin/true",
+            workdir: "examples/basic",
+        });
+    assert(project == root);
+}
+
 fn test_checkout_search(outer: goosetest::Test&) {
     let scratch = selfhost::scratch(outer);
     let tree = str(scratch, "/tree");
