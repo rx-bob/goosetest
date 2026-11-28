@@ -44,7 +44,12 @@ struct signal_scope {
     int mask_saved, int_saved, term_saved;
 };
 
+// Sentinel-owned ephemeral roots live in the user's tree during goose build. Unlink them from
+// the same async-signal-safe path that observes cancellation, so Ctrl-C leaves a clean repo.
+extern void gt_stage_ephemeral_cleanup(void);
+
 static void on_cancel(int number) {
+    gt_stage_ephemeral_cleanup();
     if (!cancelled) cancelled = number;
 }
 

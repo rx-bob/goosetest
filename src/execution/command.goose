@@ -14,6 +14,7 @@ import src.execution.build;
 import src.generation.artifacts;
 import src.generation.model;
 import src.generation.runner;
+import src.platform.filesystem;
 import src.platform.process;
 import src.platform.staging;
 
@@ -116,7 +117,27 @@ fn materialize(options: arguments::Options&, output: generation::Output&, fd: i3
         ..
     };
     if collector.config.enabled {
-        plan = coverage::prepare(collector, options, target.name, target.entry, binary_path[..]);
+        var workspace: u8[>..] = [];
+        let workspace_fd = staging::workspace(options.project, options.cache_root, workspace);
+        if workspace_fd < 0 {
+            write_stderr(str("ERROR: workspace cache for coverage target ", target_label(target),
+                ": native error ", -workspace_fd, "; run incomplete.\n"));
+            record_stage_failure(collector, target, "cannot resolve the coverage workspace");
+            return Result {
+                status: 2,
+                continue_allowed: true,
+            };
+        }
+        filesystem::close_project(workspace_fd);
+        var coverage_binary: u8[>..] = [];
+        if options.project.len > 0 && options.project != "." {
+            coverage_binary.append(options.project);
+            coverage_binary.push('/');
+        }
+        coverage_binary.append("goosetest_generated/");
+        coverage_binary.append(binary_path);
+        plan = coverage::prepare(collector, options, workspace[..], target.name, target.entry,
+            coverage_binary[..]);
     }
     return build_and_execute(options, Execution {
             target: target,
@@ -165,9 +186,21 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
     } else {
         target.name
     };
+    var workspace: u8[>..] = [];
+    let workspace_fd = staging::workspace(options.project, options.cache_root, workspace);
+    if workspace_fd < 0 {
+        write_stderr(str("ERROR: workspace cache for project ", options.project, ": native error ",
+            -workspace_fd, "; check --cache-root, GOOSETEST_CACHE, XDG_CACHE_HOME and directory ",
+            "permissions. Run incomplete.\n"));
+        record_cache_failure(collector, plan, target, "cannot resolve the workspace cache");
+        return Result {
+            status: 2,
+            continue_allowed: true,
+        };
+    }
     var compiler_home: u8[>..] = [];
-    if !build::cache_home(compiler_home, options.cache_root, cache_key, options.profile,
-        build_coverage) {
+    if !build::cache_home(compiler_home, workspace[..], cache_key, options.profile, build_coverage) {
+        filesystem::close_project(workspace_fd);
         write_stderr("ERROR: compiler cache path exceeds 4095 bytes; run incomplete.\n");
         record_cache_failure(collector, plan, target, "compiler cache path exceeds 4095 bytes");
         return Result {
@@ -175,12 +208,14 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
             continue_allowed: true,
         };
     }
-    let cache_ready = staging::cache_prepare(options.project, compiler_home);
-    if cache_ready != 0 {
-        write_stderr(str("ERROR: compiler cache directory creation: ", -cache_ready,
+    let workspace_dirs = staging::prepare_dirs(workspace[..], cache_key,
+        arguments::profile_name(options.profile), build_coverage);
+    if workspace_dirs != 0 {
+        filesystem::close_project(workspace_fd);
+        write_stderr(str("ERROR: workspace cache directory creation: ", -workspace_dirs,
             " for target ", target_label(target), "; check --cache-root and directory permissions. ",
             "Run incomplete.\n"));
-        record_cache_failure(collector, plan, target, "cannot create the compiler cache directory");
+        record_cache_failure(collector, plan, target, "cannot create the workspace cache directories");
         return Result {
             status: 2,
             continue_allowed: true,
@@ -202,7 +237,16 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
     } else {
         process::run_with_goose_home(argv, options.project, compiler_home[..], build_limits)
     };
-    let status = stage_status(built, false);
+    var status = stage_status(built, false);
+    let workspace_closed = filesystem::close_project(workspace_fd);
+    if workspace_closed != 0 {
+        if status == 0 {
+            write_stderr(str("ERROR: workspace lock release for target ", target_label(target),
+                ": native error ", -workspace_closed, "; run incomplete.\n"));
+            record_cache_failure(collector, plan, target, "cannot release the workspace lock");
+            status = 2;
+        }
+    }
     if status != 0 {
         if collector.config.enabled && plan.ready {
             coverage::fail_plan(collector, plan, target_label(target),

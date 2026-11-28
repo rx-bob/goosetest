@@ -29,13 +29,14 @@ fn with_collector<F>(project: const u8[:], profile: const u8[:]) {
     F(collector);
 }
 
-fn gcov_plan(collector: coverage::Collector&, target: const u8[:]) -> coverage::TargetPlan {
+fn gcov_plan(collector: coverage::Collector&, target: const u8[:],
+    workspace: const u8[:] = "goosetest_generated") -> coverage::TargetPlan {
     var plan = coverage::TargetPlan {
         target: target,
         ready: true,
         backend: coverage::Backend.Gcov,
     };
-    coverage::fill_paths(collector, plan, "tests");
+    coverage::fill_paths(collector, plan, workspace, "tests");
     plan.compiler.append("/toolchain/bin/gcc-16");
     return plan;
 }
@@ -86,7 +87,7 @@ fn test_gcov_environment(outer: goosetest::Test&) {
             ready: true,
             backend: coverage::Backend.Llvm,
         };
-        coverage::fill_paths(collector, llvm, "tests");
+        coverage::fill_paths(collector, llvm, "goosetest_generated", "tests");
         var llvm_entries: const u8[:][>..] = [];
         var llvm_storage: u8[>..] = [];
         assert(coverage::test_environment(llvm, llvm_entries, llvm_storage));
@@ -212,7 +213,7 @@ fn test_stale_cleanup(outer: goosetest::Test&) {
     filesystem_support::write(project, str(root, "/profiles/run.profraw"), "stale");
     with_collector(project[..], "debug") {
         collector =>
-        var plan = gcov_plan(collector, "default");
+        var plan = gcov_plan(collector, "default", str(project, "/goosetest_generated"));
         assert(coverage::clean_target(plan));
         assert(!file_exists(str(project, "/", root, "/profiles/stale.gcda")));
         assert(!file_exists(str(project, "/", root, "/profiles/nested.gcda")));

@@ -304,11 +304,14 @@ fn test_detection_probed_once(outer: goosetest::Test&) {
     var options = arguments::new_options(project);
     project.append(path[..]);
     options.compiler.append(goose[..]);
-    let first = coverage::prepare(collector, options, "first", "first/tests", "first/tests");
+    let workspace = str(scratch, "/workspace");
+    let first = coverage::prepare(collector, options, workspace, "first", "first/tests",
+        "first/tests");
     assert(first.ready);
     assert(first.backend == coverage::Backend.Gcov);
     assert(first.compiler[..] == compiler[..]);
-    let second = coverage::prepare(collector, options, "second", "second/tests", "second/tests");
+    let second = coverage::prepare(collector, options, workspace, "second", "second/tests",
+        "second/tests");
     assert(second.ready);
     assert(second.backend == coverage::Backend.Gcov);
     assert(second.compiler[..] == compiler[..]);
@@ -340,7 +343,8 @@ fn test_disabled_prepare_skips_probe(outer: goosetest::Test&) {
     var options = arguments::new_options(project);
     project.append(path[..]);
     options.compiler.append(goose[..]);
-    let plan = coverage::prepare(collector, options, "default", "tests", "tests");
+    let plan = coverage::prepare(collector, options, str(scratch, "/workspace"), "default",
+        "tests", "tests");
     assert(!plan.ready);
     var probes: u8[>..] = [];
     assert(read_file(counter, probes));

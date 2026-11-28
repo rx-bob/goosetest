@@ -1,6 +1,55 @@
 // Locked artifact ownership. Single-threaded CLI keeps one prepared generation at a time.
 namespace staging;
 
+// Resolve the per-project workspace cache and acquire its exclusive nonblocking lock.
+// The base resolves as --cache-root, GOOSETEST_CACHE, XDG_CACHE_HOME/goosetest, HOME/.cache.
+// On success appends "<base>/<sha256(realpath(project))>" and returns the lock descriptor.
+extern fn workspace_native(project: const u8[:], base: const u8[:], out: u8[>..]&) -> i32 = "gt_stage_workspace";
+
+fn workspace(project: u8[:], base: u8[:], out: u8[>..]&) -> i32 {
+    return workspace_native(project, base, out);
+}
+
+// Prepare <workspace>/<target>/ and <workspace>/goose_home/<target>/<profile>[-coverage]/.
+extern fn prepare_dirs_native(workspace: const u8[:], target: const u8[:], profile: const u8[:],
+    coverage: i32) -> i32 = "gt_stage_prepare_dirs";
+
+fn prepare_dirs(workspace: const u8[:], target: const u8[:], profile: const u8[:], coverage: bool) -> i32 {
+    return prepare_dirs_native(workspace, target, profile, if coverage {
+            1
+        } else {
+            0
+        });
+}
+
+// Atomically replace a sentinel-owned ephemeral root file in the project directory.
+extern fn write_ephemeral_native(project: i32, name: const u8[:], data: const u8[:]) -> i32 = "gt_stage_write_ephemeral";
+
+fn write_ephemeral(project: i32, name: const u8[:], data: const u8[:]) -> i32 {
+    return write_ephemeral_native(project, name, data);
+}
+
+// Remove a sentinel-owned ephemeral root file; user files, links and directories are refused.
+extern fn unlink_ephemeral_native(project: i32, name: const u8[:]) -> i32 = "gt_stage_unlink_ephemeral";
+
+fn unlink_ephemeral(project: i32, name: const u8[:]) -> i32 {
+    return unlink_ephemeral_native(project, name);
+}
+
+// Remove one stale cache artifact (binary or completion record) before compiling.
+extern fn reset_file_native(directory: i32, name: const u8[:]) -> i32 = "gt_stage_reset_file";
+
+fn reset_file(directory: i32, name: const u8[:]) -> i32 {
+    return reset_file_native(directory, name);
+}
+
+// Requires exact completion bytes at a cache path: expected status digit followed by newline.
+extern fn completion_file_native(path: const u8[:], expected: i32) -> i32 = "gt_stage_completion_file";
+
+fn completion_file(path: const u8[:], expected: i32) -> i32 {
+    return completion_file_native(path, expected);
+}
+
 // Returns an exclusively locked directory descriptor or negative POSIX errno. Close via filesystem.
 extern fn create_native(project: const u8[:], entry: const u8[:]) -> i32 = "gt_stage_create";
 

@@ -224,7 +224,8 @@ fn compiled_under(path: const u8[:], root: const u8[:]) -> bool {
 }
 
 fn compiled_excluded(path: const u8[:], input: CompiledInput) -> bool {
-    if compiled_component(path, "goosetest_generated") || compiled_component(path, "test_support") {
+    if compiled_component(path, "goosetest_generated") || compiled_component(path, "test_support")
+        || compiled_component(path, ".goosetest_runner.goose") {
         return true;
     }
     if !input.configured && (compiled_under(path, "test") || compiled_under(path, "integration")) {

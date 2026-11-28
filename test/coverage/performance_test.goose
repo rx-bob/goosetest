@@ -16,6 +16,7 @@ import src.coverage.source_index_io;
 import src.discovery.model;
 import src.execution.command;
 import src.platform.filesystem;
+import src.platform.staging;
 import test_support.filesystem;
 import test_support.selfhost;
 
@@ -115,14 +116,16 @@ fn prepare_project(project: const u8[:]) {
 // cache home is goosetest_generated/cache/<target>/debug-coverage, and collect reads
 // <compiler_home>/build/prog/<module>/, so a real file keeps the pipeline on its success path.
 fn prepare_generated(project: const u8[:]) {
-    assert(make_dir(str(project, "/goosetest_generated/cache")));
-    assert(make_dir(str(project, "/goosetest_generated/cache/default")));
-    let home = str(project, "/goosetest_generated/cache/default/debug-coverage");
-    assert(make_dir(home[..]));
-    assert(make_dir(str(home[..], "/build")));
-    assert(make_dir(str(home[..], "/build/prog")));
-    assert(make_dir(str(home[..], "/build/prog/goosetest_root")));
-    assert(write_file(str(home[..], "/build/prog/goosetest_root/goosetest_root.c"),
+    var workspace: u8[>..] = [];
+    let fd = staging::workspace(project, "", workspace);
+    assert(fd >= 0);
+    assert(filesystem::close_project(fd) == 0);
+    assert(staging::prepare_dirs(workspace[..], "default", "debug", true) == 0);
+    let home = str(workspace, "/goose_home/default/debug-coverage");
+    assert(make_dir(str(home, "/build")));
+    assert(make_dir(str(home, "/build/prog")));
+    assert(make_dir(str(home, "/build/prog/goosetest_root")));
+    assert(write_file(str(home, "/build/prog/goosetest_root/goosetest_root.c"),
         "int main(void) { return 0; }\n"));
 }
 
@@ -412,20 +415,24 @@ fn test_report_written_once(outer: goosetest::Test&) {
 
 // A stage failure after coverage::prepare keeps the prepared toolchain in the record and a
 // deterministic cause, instead of the generic pre-coverage text with an empty identity. The
-// default cache path is blocked by a regular file, so creation fails after the plan is ready.
+// workspace cache path is blocked by a regular file, so creation fails after the plan is ready.
 fn test_cache_failure_records_cause(outer: goosetest::Test&) {
     let root = scenario(outer, "cache-failure");
     let project = str(root, "/project");
     prepare_project(project);
-    assert(make_dir(str(project, "/goosetest_generated/cache")));
-    assert(make_dir(str(project, "/goosetest_generated/cache/default")));
-    assert(write_file(str(project, "/goosetest_generated/cache/default/debug-coverage"), "blocked"));
+    var workspace: u8[>..] = [];
+    let fd = staging::workspace(project, "", workspace);
+    assert(fd >= 0);
+    assert(filesystem::close_project(fd) == 0);
+    assert(make_dir(str(workspace, "/goose_home")));
+    assert(make_dir(str(workspace, "/goose_home/default")));
+    assert(write_file(str(workspace, "/goose_home/default/debug-coverage"), "blocked"));
     let outcome = pipeline(project, root, true);
     assert(outcome.status == 2);
     assert(outcome.targets == 1);
     assert(outcome.failed);
     assert(outcome.target_status == coverage::TargetStatus.Failed);
-    assert(outcome.target_error[..] == "cannot create the compiler cache directory");
+    assert(outcome.target_error[..] == "cannot create the workspace cache directories");
     assert(outcome.target_compiler[..] == "/usr/bin/clang");
     assert(outcome.target_backend == coverage::Backend.Llvm);
 }

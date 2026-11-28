@@ -29,13 +29,14 @@ fn with_collector<F>(project: const u8[:]) {
     F(collector);
 }
 
-fn prepared_plan(collector: coverage::Collector&, target: const u8[:]) -> coverage::TargetPlan {
+fn prepared_plan(collector: coverage::Collector&, target: const u8[:],
+    workspace: const u8[:]) -> coverage::TargetPlan {
     var plan = coverage::TargetPlan {
         target: target,
         ready: true,
         backend: coverage::Backend.Llvm,
     };
-    coverage::fill_paths(collector, plan, "tests");
+    coverage::fill_paths(collector, plan, workspace, "tests");
     plan.compiler.append("/usr/bin/clang");
     return plan;
 }
@@ -116,7 +117,8 @@ fn check_map(project: u8[:], end: coverage::RunEnd, expected: coverage::TargetSt
     expected_error: const u8[:]) {
     with_collector(project[..]) {
         collector =>
-        var plan = prepared_plan(collector, "default");
+        var plan = prepared_plan(collector, "default",
+            str(project, "/goosetest_generated"));
         var parse_spans: coverage::SymbolSpan[>..] = [];
         var parse_names: u8[>..] = [];
         var parse_symbols: coverage::SymbolCount[>..] = [];
@@ -191,22 +193,23 @@ fn test_map_target_status(outer: goosetest::Test&) {
         "target was cancelled before the run completed");
 }
 
-fn gcov_plan(collector: coverage::Collector&, project: const u8[:]) -> coverage::TargetPlan {
+fn gcov_plan(collector: coverage::Collector&, workspace: const u8[:]) -> coverage::TargetPlan {
     var plan = coverage::TargetPlan {
         target: "default",
         ready: true,
         backend: coverage::Backend.Gcov,
     };
-    coverage::fill_paths(collector, plan, "tests");
+    coverage::fill_paths(collector, plan, workspace, "/cache/ws/default/tests");
     plan.compiler.append("/toolchain/bin/gcc-16");
-    coverage::make_coverage_dirs(collector, plan);
-    filesystem_support::directory(project, "goosetest_generated/coverage/default/debug/profiles");
+    coverage::make_coverage_dirs(collector, plan, workspace);
     return plan;
 }
 
 fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
     let scratch = selfhost_support::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
+    let workspace = str(scratch, "/workspace");
+    assert(make_dir(workspace));
     let limits = process::Limits {
         deadline_ms: 1000,
         grace_ms: 0,
@@ -218,20 +221,17 @@ fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
             ready: true,
             backend: coverage::Backend.Gcov,
         };
-        coverage::fill_paths(collector, absent, "tests");
+        coverage::fill_paths(collector, absent, workspace[..], "/cache/ws/default/tests");
         absent.compiler.append("/toolchain/bin/gcc-16");
         assert(!coverage::collect(collector, absent, "", coverage::RunEnd.Completed, limits));
         assert(coverage::span_text(collector, collector.targets[0].error)
             == "gcov profile directory is missing");
-        var plan = gcov_plan(collector, project[..]);
+        var plan = gcov_plan(collector, workspace[..]);
         assert(!coverage::collect(collector, plan, "", coverage::RunEnd.Completed, limits));
         assert(coverage::span_text(collector, collector.targets[1].error)
             == "no gcov profile data was written");
-        filesystem_support::write(
-            project,
-            "goosetest_generated/coverage/default/debug/profiles/tests-run.gcda",
-            "profile"
-        );
+        filesystem_support::write(workspace, "coverage/default/debug/profiles/tests-run.gcda",
+            "profile");
         assert(!coverage::collect(collector, plan, "", coverage::RunEnd.Completed, limits));
         assert(coverage::span_text(collector, collector.targets[2].error)
             == "generated C file is missing");

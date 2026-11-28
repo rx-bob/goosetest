@@ -539,20 +539,20 @@ fn test_preflight_abort_document(outer: goosetest::Test&) {
 // its historical shape so toggling coverage is explicit and may rebuild.
 fn test_cache_partition(outer: goosetest::Test&) {
     var plain: u8[>..] = [];
-    assert(build::cache_home(plain, "", "default", arguments::Profile.Debug, false));
-    assert(plain == "./goosetest_generated/cache/default/debug");
+    assert(build::cache_home(plain, "/cache/ws", "default", arguments::Profile.Debug, false));
+    assert(plain == "/cache/ws/goose_home/default/debug");
     var covered: u8[>..] = [];
-    assert(build::cache_home(covered, "", "default", arguments::Profile.Debug, true));
-    assert(covered == "./goosetest_generated/cache/default/debug-coverage");
+    assert(build::cache_home(covered, "/cache/ws", "default", arguments::Profile.Debug, true));
+    assert(covered == "/cache/ws/goose_home/default/debug-coverage");
     assert(covered != plain);
     var covered_optimized: u8[>..] = [];
-    assert(build::cache_home(covered_optimized, "/tmp/cache", "core",
+    assert(build::cache_home(covered_optimized, "/cache/ws", "core",
         arguments::Profile.Optimized, true));
-    assert(covered_optimized == "/tmp/cache/core/optimized-coverage");
+    assert(covered_optimized == "/cache/ws/goose_home/core/optimized-coverage");
     var plain_optimized: u8[>..] = [];
-    assert(build::cache_home(plain_optimized, "/tmp/cache", "core",
+    assert(build::cache_home(plain_optimized, "/cache/ws", "core",
         arguments::Profile.Optimized, false));
-    assert(plain_optimized == "/tmp/cache/core/optimized");
+    assert(plain_optimized == "/cache/ws/goose_home/core/optimized");
     assert(covered_optimized != plain_optimized);
     outer.assert_true(covered.len > plain.len);
 }

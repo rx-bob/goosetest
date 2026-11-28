@@ -97,6 +97,7 @@ fn test_filter_test_roots(outer: goosetest::Test&) {
     text.append(declaration("6", "native/helper.c"));
     text.append(declaration("7", "/outside/src/outside.goose"));
     text.append(declaration("8", "checks/deeper/more_test.goose"));
+    text.append(declaration("9", ".goosetest_runner.goose"));
     let roots: const u8[:][2] = ["tests", "checks"];
     let input = coverage::CompiledInput {
         project: "/work",
