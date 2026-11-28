@@ -395,3 +395,17 @@ fn test_target_selection_invalid(outer: goosetest::Test&) {
     invalid(["check-mirror", "--target", "bad\0name"]);
     invalid(["--help", "--target", "core"]);
 }
+
+// Keeping the generated runner is a test-only diagnostic; list and check-mirror never build.
+fn test_keep_generated_flag(outer: goosetest::Test&) {
+    var project: u8[>..] = [];
+    var options = arguments::new_options(project);
+    arguments::consume(options, "test");
+    arguments::consume(options, "--keep-generated");
+    arguments::finish(options);
+    assert(options.error.len == 0);
+    assert(options.keep_generated);
+    invalid(["list", "--keep-generated"]);
+    invalid(["check-mirror", "--keep-generated"]);
+    invalid(["test", "--keep-generated", "--keep-generated"]);
+}

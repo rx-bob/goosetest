@@ -45,6 +45,7 @@ struct Options {
     filter_seen: bool = false,
     suite_seen: bool = false,
     fail_fast: bool = false,
+    keep_generated: bool = false,
     command: Command = Command.None,
     pending: Pending = Pending.None,
     help: bool = false,
@@ -136,6 +137,11 @@ fn consume(options: Options&, value: u8[:]) {
             options.error = "--fail-fast may occur only once";
         }
         options.fail_fast = true;
+    } else if value == "--keep-generated" {
+        if options.keep_generated {
+            options.error = "--keep-generated may occur only once";
+        }
+        options.keep_generated = true;
     } else if value == "--offline" {
         if options.offline {
             options.error = "--offline may occur only once";
@@ -378,8 +384,9 @@ fn finish(options: Options&) {
     }
     if options.command != Command.Test
         && (options.compiler_seen || options.profile_seen || options.cache_root_seen || options.offline
-        || options.compile_timeout_seen || options.run_timeout_seen || options.fail_fast) {
-        options.error = "compiler, profile, cache-root, offline, timeout and fail-fast require test";
+        || options.compile_timeout_seen || options.run_timeout_seen || options.fail_fast
+        || options.keep_generated) {
+        options.error = "compiler, profile, cache-root, offline, timeout, fail-fast and keep-generated require test";
         return;
     }
     if options.command != Command.Test
@@ -427,6 +434,7 @@ Timeouts accept integers 1 through 86400; termination grace is 1 second.
 --filter TEXT                  Literal stable-ID substring for list/test; default empty (all).
 --suite unit|integration|all    Case kind for list/test; default all.
 --fail-fast                    Test only: finish case/suite cleanup, then stop further bodies.
+--keep-generated               Test only: keep .goosetest_runner.goose after the build and print its path.
 --coverage-output PATH         Test only: report path; default coverage/goose.json.
 --no-coverage                  Test only: disable coverage collection and report writing.
 --coverage-strict              Test only: coverage failure exits 2; default warns and preserves status.
