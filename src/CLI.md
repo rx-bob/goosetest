@@ -241,11 +241,14 @@ one second termination grace. These flags require `test`.
 
 `--cache-root PATH` is also test-only. Relative paths resolve from the project;
 without it, the base is `goosetest_generated/cache`. The compiler child receives
-`GOOSE_HOME=<base>/<target-or-default>/<debug-or-optimized>`. Goosetest creates
-that directory only during `test`, preserves inherited environment variables,
-and leaves the caller and test binary `GOOSE_HOME` unchanged. Native cache contents
-are never pruned as generated sources. Separate project executions sharing one
-cache root are unsupported. Each invocation still builds its test binary.
+`GOOSE_HOME=<base>/<target-or-default>/<debug-or-optimized>`. When coverage is
+enabled the last segment is `<debug-or-optimized>-coverage`, so instrumented and
+plain objects never share a partition and toggling coverage may rebuild.
+Goosetest creates that directory only during `test`, preserves inherited
+environment variables, and leaves the caller and test binary `GOOSE_HOME`
+unchanged. Native cache contents are never pruned as generated sources. Separate
+project executions sharing one cache root are unsupported. Each invocation still
+builds its test binary.
 With `--offline`, a cold cache missing a dependency fails with status 2 and never
 reuses an older test binary.
 
@@ -255,7 +258,11 @@ parents are created, and the report is published atomically. `--no-coverage`
 disables collection and report writing and conflicts with either other coverage
 option. `--coverage-strict` turns coverage failures into status 2; without it,
 coverage failures warn and preserve the test status. All three flags require
-`test`.
+`test`. `SOURCE_DATE_EPOCH` (non-negative decimal Unix seconds) fixes the
+report's `generated_at` so identical inputs render byte-identical JSON; an
+invalid value warns and falls back to the wall clock. Per-target artifacts live
+under `goosetest_generated/coverage/<target-or-default>/<profile>/`, and only the
+current target's directory is cleaned before its build.
 
 Status 0 means completed passing tests, 1 means ordinary assertion failures,
 and 2 means usage, validation, generation, artifacts, compiler, fatal runtime,

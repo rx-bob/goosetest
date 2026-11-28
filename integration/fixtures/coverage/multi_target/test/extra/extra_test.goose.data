@@ -1,0 +1,9 @@
+// Materialize as test/extra/extra_test.goose: the extra target suite calls the shared function.
+namespace extra_only_test;
+
+import goosetest;
+import src.shared;
+
+fn test_shared(t: goosetest::Test&) {
+    t.assert_eq(7, shared::used());
+}

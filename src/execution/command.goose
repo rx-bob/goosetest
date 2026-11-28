@@ -93,7 +93,8 @@ fn materialize(options: arguments::Options&, output: generation::Output&, fd: i3
         target.name
     };
     var compiler_home: u8[>..] = [];
-    if !build::cache_home(compiler_home, options.cache_root, cache_key, options.profile) {
+    if !build::cache_home(compiler_home, options.cache_root, cache_key, options.profile,
+        collector.config.enabled) {
         write_stderr("ERROR: compiler cache path exceeds 4095 bytes; run incomplete.\n");
         return Result {
             status: 2,

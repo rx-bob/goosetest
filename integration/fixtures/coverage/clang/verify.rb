@@ -22,7 +22,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   sample.write_text("int value;\n")
   capture = root / 'capture.jsonl'
   child_env = root / 'child-env.jsonl'
-  log = root / 'compile.log'
+  log = root / 'compiled-c.txt'
   shim = root / 'exit.c'
   fake = root / 'fake-cc'
   fake.write_text(<<~'RUBY')
@@ -225,6 +225,57 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
      '--coverage-strict'], chdir: root, env: coverage_env, timeout: 300
   )
   FixtureSupport.assert_equal(2, strict.status, 'strict coverage failure status')
+
+  # Two configured targets prove per-target isolation, the union denominator, and
+  # reproducible bytes. The fixture keeps Goose text in .goose.data until materialized.
+  multi_fixture = repo / 'integration/fixtures/coverage/multi_target'
+  multi_project = root / 'multi-project'
+  multi_fixture.rglob('**/*.goose.data').each do |template|
+    path = multi_project / template.relative_path_from(multi_fixture)
+    path = path.with_suffix('')
+    path.parent.mkdir(parents: true)
+    FixtureSupport.copy_file(template, path)
+  end
+  FixtureSupport.copy_file(multi_fixture / 'goosetest.json', multi_project / 'goosetest.json')
+  reproducible = coverage_env.merge('SOURCE_DATE_EPOCH' => '1700000000')
+  union_run = FixtureSupport.run_capture([cli, 'test', '--project', multi_project],
+                                         chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert(union_run.status.zero?, 'multi-target run failed',
+                        [union_run.stdout, union_run.stderr])
+  union_path = multi_project / 'coverage/goose.json'
+  FixtureSupport.assert(union_path.file?, 'multi-target report missing')
+  union_report = FixtureSupport.json_load(union_path)
+  FixtureSupport.assert_equal(%w[core extra], union_report['targets'].map { |entry| entry['name'] },
+                              'per-target records')
+  FixtureSupport.assert_equal(6, union_report['summary']['functions'], 'union denominator')
+  FixtureSupport.assert_equal(3, union_report['summary']['covered'], 'union covered functions')
+  FixtureSupport.assert(union_report['warnings'].empty?, 'union reported ambiguous functions',
+                        union_report['warnings'])
+  union = union_report['files'].to_h do |file|
+    [file['path'], file['functions'].to_h { |entry| [entry['qualified_name'], entry['hits']] }]
+  end
+  FixtureSupport.assert_equal(1, union.fetch('core.goose').fetch('main'), 'core entry main')
+  FixtureSupport.assert_equal(1, union.fetch('extra.goose').fetch('main'), 'extra entry main')
+  FixtureSupport.assert_equal(2, union.fetch('src/shared.goose').fetch('shared::used'),
+                              'shared hits summed')
+  union_digest = FixtureSupport.digest(union_path)
+  repeated = FixtureSupport.run_capture([cli, 'test', '--project', multi_project],
+                                        chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert(repeated.status.zero?, 'repeated multi-target run failed', repeated.stderr)
+  FixtureSupport.assert_equal(union_digest, FixtureSupport.digest(union_path),
+                              'repeated run is not byte-identical')
+  selected_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', multi_project, '--target', 'core'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert(selected_run.status.zero?, 'selected multi-target run failed',
+                        selected_run.stderr)
+  selected_report = FixtureSupport.json_load(union_path)
+  FixtureSupport.assert_equal(['core'], selected_report['targets'].map { |entry| entry['name'] },
+                              'unselected target appeared')
+  FixtureSupport.assert_equal(['core.goose', 'src/shared.goose'],
+                              selected_report['files'].map { |entry| entry['path'] },
+                              'unselected target contributed files')
 end
 
 puts 'compiler wrapper, flush shim, and default coverage verification passed'

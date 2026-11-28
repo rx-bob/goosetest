@@ -33,12 +33,20 @@ fn append_arguments(argv: const u8[:][>..]&, compiler: u8[:], entry: u8[:], dest
     argv.push(destination);
 }
 
-fn cache_home(path: u8[>..]&, root: u8[:], target: u8[:], profile: arguments::Profile) -> bool {
+// The coverage segment keeps instrumented and plain objects in separate cache partitions.
+// Coverage-disabled builds keep the historical <target>/<profile> path.
+fn cache_home(path: u8[>..]&, root: u8[:], target: u8[:], profile: arguments::Profile,
+    coverage: bool) -> bool {
     assert(path.len == 0);
     let mode: const u8[:] = if profile == arguments::Profile.Debug {
         "debug"
     } else {
         "optimized"
+    };
+    let mode_suffix: const u8[:] = if coverage {
+        "-coverage"
+    } else {
+        ""
     };
     let default_base: const u8[:] = "./goosetest_generated/cache";
     let prefix = if root.len == 0 {
@@ -48,7 +56,7 @@ fn cache_home(path: u8[>..]&, root: u8[:], target: u8[:], profile: arguments::Pr
     } else {
         root.len + 2
     };
-    let suffix = target.len + mode.len + 2;
+    let suffix = target.len + mode.len + mode_suffix.len + 2;
     if prefix > 4095 - suffix {
         return false;
     }
@@ -64,5 +72,6 @@ fn cache_home(path: u8[>..]&, root: u8[:], target: u8[:], profile: arguments::Pr
     path.append(target);
     path.push('/');
     path.append(mode);
+    path.append(mode_suffix);
     return true;
 }

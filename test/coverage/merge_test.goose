@@ -261,35 +261,56 @@ fn duplicate_same_file_case() {
     }
 }
 
-fn cross_target_ambiguous_case() {
+// Two configured targets each compile their own entry main. Distinct files make the two
+// mains different declarations, so the union keeps both and sums only the shared function.
+fn cross_target_entry_mains_case() {
     with_buffers() {
         buffers =>
         var first_functions: coverage::FunctionHit[>..] = [];
-        first_functions.push(hit("dup::run", "src/a.goose", 1, 1));
+        first_functions.push(hit("main", "core.goose", 4, 1));
+        first_functions.push(hit("shared::called", "src/shared.goose", 2, 2));
         var first_files: const u8[:][>..] = [];
-        first_files.push("src/a.goose");
+        first_files.push("core.goose");
+        first_files.push("src/shared.goose");
         var second_functions: coverage::FunctionHit[>..] = [];
-        second_functions.push(hit("dup::run", "src/b.goose", 1, 2));
+        second_functions.push(hit("main", "extra.goose", 4, 1));
+        second_functions.push(hit("shared::called", "src/shared.goose", 2, 0));
         var second_files: const u8[:][>..] = [];
-        second_files.push("src/b.goose");
+        second_files.push("extra.goose");
+        second_files.push("src/shared.goose");
         var results: coverage::ProviderResult[>..] = [];
-        results.push(provider("a", first_files, first_functions));
         results.push(provider("b", second_files, second_functions));
+        results.push(provider("a", first_files, first_functions));
         let report = coverage::merge(results, buffers);
         assert(buffers.error == coverage::Error.None);
-        assert(report.warnings.len == 1);
-        assert(report.warnings[0].target == "");
-        assert(report.summary.functions == 0);
-        assert(report.files.len == 2);
-        assert(report.files[0].functions.len == 0);
-        assert(report.files[1].functions.len == 0);
-        assert(report.targets[0].files[0].functions.len == 1);
-        assert(report.targets[1].files[0].functions.len == 1);
+        assert(report.warnings.len == 0);
+        assert(report.summary.functions == 3);
+        assert(report.summary.covered == 3);
+        assert(report.summary.hits == 4);
+        assert(report.files.len == 3);
+        assert(report.files[0].path == "core.goose");
+        assert(report.files[0].functions.len == 1);
+        assert(report.files[0].functions[0].qualified_name == "main");
+        assert(report.files[0].functions[0].hits == 1);
+        assert(report.files[1].path == "extra.goose");
+        assert(report.files[1].functions.len == 1);
+        assert(report.files[1].functions[0].qualified_name == "main");
+        assert(report.files[1].functions[0].hits == 1);
+        assert(report.files[2].path == "src/shared.goose");
+        assert(report.files[2].functions.len == 1);
+        assert(report.files[2].functions[0].qualified_name == "shared::called");
+        assert(report.files[2].functions[0].hits == 2);
+        assert(report.targets[0].name == "a");
+        assert(report.targets[0].summary.functions == 2);
+        assert(report.targets[0].files.len == 2);
+        assert(report.targets[1].name == "b");
+        assert(report.targets[1].summary.functions == 2);
+        assert(report.targets[1].files.len == 2);
     }
 }
 
 fn test_ambiguous_duplicate(outer: goosetest::Test&) {
     ambiguous_files_case();
     duplicate_same_file_case();
-    cross_target_ambiguous_case();
+    cross_target_entry_mains_case();
 }

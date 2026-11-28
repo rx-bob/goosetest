@@ -50,21 +50,50 @@ fn test_coverage_cc_arguments(outer: goosetest::Test&) {
 
 fn test_cache_partition_paths(outer: goosetest::Test&) {
     var legacy_debug: u8[>..] = [];
-    assert(build::cache_home(legacy_debug, "", "default", arguments::Profile.Debug));
+    assert(build::cache_home(legacy_debug, "", "default", arguments::Profile.Debug, false));
     assert(legacy_debug == "./goosetest_generated/cache/default/debug");
     var legacy_optimized: u8[>..] = [];
-    assert(build::cache_home(legacy_optimized, "/tmp/compiler cache", "default", arguments::Profile.Optimized));
+    assert(build::cache_home(legacy_optimized, "/tmp/compiler cache", "default",
+        arguments::Profile.Optimized, false));
     assert(legacy_optimized == "/tmp/compiler cache/default/optimized");
     var configured: u8[>..] = [];
-    assert(build::cache_home(configured, "relative cache", "core", arguments::Profile.Debug));
+    assert(build::cache_home(configured, "relative cache", "core", arguments::Profile.Debug, false));
     assert(configured == "./relative cache/core/debug");
     var another_target: u8[>..] = [];
-    assert(build::cache_home(another_target, "relative cache", "database", arguments::Profile.Debug));
+    assert(build::cache_home(another_target, "relative cache", "database",
+        arguments::Profile.Debug, false));
     assert(another_target != configured);
     var long_root: u8[>..] = [];
     for index in 0..4090 {
         long_root.push('x');
     }
     var too_long: u8[>..] = [];
-    assert(!build::cache_home(too_long, long_root, "default", arguments::Profile.Debug));
+    assert(!build::cache_home(too_long, long_root, "default", arguments::Profile.Debug, false));
+}
+
+// Coverage and non-coverage objects never share a partition, and a disabled build keeps the
+// historical path so existing projects and fixtures stay valid.
+fn test_cache_partition(outer: goosetest::Test&) {
+    var plain: u8[>..] = [];
+    assert(build::cache_home(plain, "", "default", arguments::Profile.Debug, false));
+    assert(plain == "./goosetest_generated/cache/default/debug");
+    var covered: u8[>..] = [];
+    assert(build::cache_home(covered, "", "default", arguments::Profile.Debug, true));
+    assert(covered == "./goosetest_generated/cache/default/debug-coverage");
+    assert(covered != plain);
+    var covered_optimized: u8[>..] = [];
+    assert(build::cache_home(covered_optimized, "/tmp/cache", "core",
+        arguments::Profile.Optimized, true));
+    assert(covered_optimized == "/tmp/cache/core/optimized-coverage");
+    var plain_optimized: u8[>..] = [];
+    assert(build::cache_home(plain_optimized, "/tmp/cache", "core",
+        arguments::Profile.Optimized, false));
+    assert(plain_optimized == "/tmp/cache/core/optimized");
+    assert(covered_optimized != plain_optimized);
+    var long_root: u8[>..] = [];
+    for index in 0..4080 {
+        long_root.push('x');
+    }
+    var too_long: u8[>..] = [];
+    assert(!build::cache_home(too_long, long_root, "default", arguments::Profile.Debug, true));
 }

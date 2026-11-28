@@ -1,0 +1,9 @@
+// Materialize as test/core/core_test.goose: the core target suite calls the shared function.
+namespace core_only_test;
+
+import goosetest;
+import src.shared;
+
+fn test_shared(t: goosetest::Test&) {
+    t.assert_eq(7, shared::used());
+}

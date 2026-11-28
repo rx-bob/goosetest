@@ -10,13 +10,15 @@ import src.coverage.runner;
 import test_support.filesystem;
 import test_support.selfhost;
 
-fn with_collector<F>(project: const u8[:], output: const u8[:], strict: bool, enabled: bool) {
+fn with_collector<F>(project: const u8[:], output: const u8[:], strict: bool, enabled: bool,
+    epoch: i64 = -1) {
     var arena: u8[>..] = [];
     var hits: coverage::HitRecord[>..] = [];
     var files: coverage::Span[>..] = [];
     var targets: coverage::TargetRecord[>..] = [];
     var collector = coverage::new_collector(coverage::CollectorConfig {
             enabled: enabled,
+            epoch: epoch,
             project: project,
             output: output,
             strict: strict,
@@ -144,4 +146,140 @@ fn test_strict_status(outer: goosetest::Test&) {
         assert(completion.status == 2);
         assert(completion.written);
     }
+}
+
+fn add_target(collector: coverage::Collector&, target: const u8[:], entry: const u8[:],
+    entry_hits: i64, shared_hits: i64) {
+    let files: const u8[:][2] = [entry, "src/shared.goose"];
+    let functions: coverage::FunctionHit[2] = [coverage::FunctionHit {
+            qualified_name: "main",
+            file: entry,
+            line: 4,
+            hits: entry_hits,
+        }, coverage::FunctionHit {
+            qualified_name: "shared::called",
+            file: "src/shared.goose",
+            line: 2,
+            hits: shared_hits,
+        }];
+    coverage::add_result(collector, coverage::ProviderResult {
+            target: target,
+            profile: "debug",
+            compiler: "/usr/bin/clang",
+            backend: coverage::Backend.Llvm,
+            accuracy: coverage::Accuracy.Exact,
+            status: coverage::TargetStatus.Complete,
+            files: files,
+            functions: functions,
+        });
+}
+
+// Two configured targets compile their own entry main plus one shared function. The union
+// keeps both mains because they live in different files, and sums the shared function.
+fn test_two_target_union(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    with_collector(project[..], "coverage/goose.json", false, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        add_target(collector, "extra", "extra.goose", 1, 0);
+        let completion = coverage::finish(collector, 0);
+        assert(completion.status == 0);
+        assert(completion.written);
+        assert(completion.covered == 3);
+        assert(completion.functions == 3);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/goose.json"), report));
+        assert(find(report[..], "\"warnings\":[]") >= 0);
+        assert(find(report[..], "\"summary\":{\"functions\":3,\"covered\":3,\"hits\":4") >= 0);
+        assert(find(report[..], "\"name\":\"core\"") >= 0);
+        assert(find(report[..], "\"name\":\"extra\"") >= 0);
+        assert(find(report[..], "\"functions\":2,\"covered\":2,\"hits\":3") >= 0);
+        assert(find(report[..], "\"functions\":2,\"covered\":1,\"hits\":1") >= 0);
+        assert(find(report[..], "\"path\":\"core.goose\"") >= 0);
+        assert(find(report[..], "\"path\":\"extra.goose\"") >= 0);
+        assert(find(report[..], "\"path\":\"src/shared.goose\"") >= 0);
+        assert(find(report[..], "ambiguous_function") < 0);
+    }
+}
+
+// A target excluded by selection never reaches the collector, so it contributes no files,
+// no functions, and no target record.
+fn test_unselected_target_absent(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    with_collector(project[..], "coverage/goose.json", false, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        let completion = coverage::finish(collector, 0);
+        assert(completion.written);
+        assert(completion.functions == 2);
+        assert(completion.covered == 2);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/goose.json"), report));
+        assert(find(report[..], "\"name\":\"core\"") >= 0);
+        assert(find(report[..], "\"name\":\"extra\"") < 0);
+        assert(find(report[..], "extra.goose") < 0);
+        assert(find(report[..], "\"summary\":{\"functions\":2,\"covered\":2,\"hits\":3") >= 0);
+    }
+}
+
+fn test_target_key_validation(outer: goosetest::Test&) {
+    assert(coverage::target_key("") == "default");
+    assert(coverage::valid_target_key("", false));
+    assert(!coverage::valid_target_key("", true));
+    assert(coverage::valid_target_key("core", true));
+    assert(coverage::valid_target_key("core_2", true));
+    assert(coverage::valid_target_key("default", true));
+    assert(!coverage::valid_target_key("a/b", false));
+    assert(!coverage::valid_target_key("a\\b", false));
+    assert(!coverage::valid_target_key("/abs", false));
+    assert(!coverage::valid_target_key("..", false));
+    assert(!coverage::valid_target_key(".", false));
+    assert(!coverage::valid_target_key("../escape", false));
+    let nul_key: u8[3] = ['a', 0, 'b'];
+    assert(!coverage::valid_target_key(nul_key[..], false));
+    var longest: u8[>..] = [];
+    for index in 0..48 {
+        longest.push('x');
+    }
+    assert(coverage::valid_target_key(longest[..], true));
+    longest.push('x');
+    assert(!coverage::valid_target_key(longest[..], true));
+}
+
+fn test_source_date_epoch(outer: goosetest::Test&) {
+    assert(coverage::parse_epoch("") == -1);
+    assert(coverage::parse_epoch("0") == 0);
+    assert(coverage::parse_epoch("1700000000") == 1700000000);
+    assert(coverage::parse_epoch("-1") == -1);
+    assert(coverage::parse_epoch("+1") == -1);
+    assert(coverage::parse_epoch("12x") == -1);
+    assert(coverage::parse_epoch(" 1") == -1);
+    assert(coverage::parse_epoch("9999999999999999999") == -1);
+}
+
+// The same inputs and fixed epoch must render byte-identical JSON even when the targets
+// are added in a different order.
+fn test_deterministic_rendering(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    with_collector(project[..], "coverage/first.json", false, true, 1700000000) {
+        first =>
+        add_target(first, "core", "core.goose", 1, 2);
+        add_target(first, "extra", "extra.goose", 1, 0);
+        assert(coverage::finish(first, 0).written);
+    }
+    with_collector(project[..], "coverage/second.json", false, true, 1700000000) {
+        second =>
+        add_target(second, "extra", "extra.goose", 1, 0);
+        add_target(second, "core", "core.goose", 1, 2);
+        assert(coverage::finish(second, 0).written);
+    }
+    var first: u8[>..] = [];
+    var second: u8[>..] = [];
+    assert(read_file(str(project, "/coverage/first.json"), first));
+    assert(read_file(str(project, "/coverage/second.json"), second));
+    assert(first == second);
+    assert(find(first[..], "\"generated_at\":1700000000") >= 0);
 }

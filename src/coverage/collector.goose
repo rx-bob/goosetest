@@ -14,6 +14,9 @@ import src.coverage.provider;
 import src.platform.coverage_io;
 import src.platform.process;
 
+// The configured target-name bound, so a key always fits one path segment.
+let MAX_TARGET_KEY_BYTES = 48;
+
 struct Span {
     offset: i64 = 0,
     length: i64 = 0,
@@ -51,6 +54,9 @@ struct TargetRecord {
 }
 struct CollectorConfig {
     enabled: bool = false,
+    configured: bool = false,
+    // Fixed generated_at in Unix seconds for reproducible renders; -1 derives it.
+    epoch: i64 = -1,
     project: const u8[:] = ".",
     output: const u8[:] = "coverage/goose.json",
     profile: const u8[:] = "debug",
@@ -118,11 +124,31 @@ fn new_collector(config: CollectorConfig, arena: u8[>..]&, hits: HitRecord[>..]&
     };
 }
 
+// One coverage directory segment: the configured target name, or default for a legacy project.
 fn target_key(name: const u8[:]) -> const u8[:] {
     if name.len == 0 {
         return "default";
     }
     return name;
+}
+
+// A coverage target key is exactly one directory segment under goosetest_generated/coverage.
+// Validation runs before any directory is created, so a rejected key never writes a path
+// outside the generated coverage root. Config decoding already rejects these shapes; this
+// check keeps the coverage layer safe when it is driven by another caller.
+fn valid_target_key(name: const u8[:], configured: bool) -> bool {
+    if name.len == 0 {
+        return !configured;
+    }
+    if name.len > MAX_TARGET_KEY_BYTES || name == "." || name == ".." {
+        return false;
+    }
+    for c in name {
+        if c == 0 || c == '/' || c == '\\' {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn append_span(collector: Collector&, value: const u8[:]) -> Span {
@@ -284,10 +310,12 @@ fn clean_target(plan: TargetPlan&) -> bool {
     if !gcov_pairs_clean(str(plan.tool_root, "/gcov-pairs"), 4096) {
         return false;
     }
+    // compile.log is the pre-rename artifact name; remove it so an upgraded tree keeps no
+    // stale compiled-source log beside compiled-c.txt.
     return delete_old(plan, "export.json") && delete_old(plan, "merged.profdata")
-        && delete_old(plan, "exit.c") && delete_old(plan, "compile.log")
-        && delete_old(plan, "toolchain.txt") && delete_old(plan, "compiler-version.txt")
-        && delete_old(plan, "gcov-version.txt");
+        && delete_old(plan, "exit.c") && delete_old(plan, "compiled-c.txt")
+        && delete_old(plan, "compile.log") && delete_old(plan, "toolchain.txt")
+        && delete_old(plan, "compiler-version.txt") && delete_old(plan, "gcov-version.txt");
 }
 
 fn ensure_detection(collector: Collector&, compiler: const u8[:], project: const u8[:],
@@ -365,6 +393,10 @@ fn prepare(collector: Collector&, options: arguments::Options&, target_name: con
     if !collector.config.enabled {
         return plan;
     }
+    if !valid_target_key(target_name, collector.config.configured) {
+        plan.error = "target key is not a single directory name";
+        return plan;
+    }
     fill_paths(collector, plan, binary_path);
     if !make_coverage_dirs(collector, plan) {
         plan.error = "cannot create the coverage artifact directory";
@@ -396,7 +428,7 @@ fn build_environment(plan: TargetPlan, entries: const u8[:][>..]&, storage: u8[>
     var shim: u8[>..] = [];
     shim = str(plan.child_root, "/exit.c");
     var log: u8[>..] = [];
-    log = str(plan.child_root, "/compile.log");
+    log = str(plan.child_root, "/compiled-c.txt");
     return append_build_environment(entries, storage, BuildConfig {
             real_compiler: plan.compiler[..],
             provider: selected.env_name,

@@ -1,0 +1,13 @@
+// Materialize as extra.goose: the extra target entry. Both targets compile src/shared, so
+// shared::used overlaps in the union; extra_only exists only here and stays uncovered.
+import goosetest from "../goosetest";
+import goosetest_generated.extra.runner;
+import src.shared;
+
+fn extra_only() -> i64 {
+    return 2;
+}
+
+fn main() {
+    exit(goosetest_generated::run_all());
+}

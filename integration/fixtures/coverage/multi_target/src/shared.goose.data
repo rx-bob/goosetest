@@ -1,0 +1,10 @@
+// Materialize as src/shared.goose: compiled by both targets, so it is the union overlap.
+namespace shared;
+
+fn used() -> i64 {
+    return 7;
+}
+
+fn unused() -> i64 {
+    return 9;
+}

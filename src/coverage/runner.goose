@@ -54,9 +54,42 @@ fn summary_line(covered: i64, functions: i64, path: const u8[:]) -> u8[>..] {
         percent_text(covered, functions), "%) -> ", path, "\n");
 }
 
+// SOURCE_DATE_EPOCH (Unix seconds) makes a report reproducible for identical inputs.
+// Only non-negative decimal values with no sign or padding are accepted; an invalid value
+// is ignored with a warning so a typo cannot silently pin generated_at to the wrong time.
+fn parse_epoch(value: const u8[:]) -> i64 {
+    if value.len == 0 || value.len > 18 {
+        return -1;
+    }
+    var total: i64 = 0;
+    for c in value {
+        if c < '0' || c > '9' {
+            return -1;
+        }
+        total = total * 10 + (c - '0');
+    }
+    return total;
+}
+
+fn epoch_seconds(configured: i64) -> i64 {
+    if configured >= 0 {
+        return configured;
+    }
+    var raw: u8[>..] = [];
+    if env("SOURCE_DATE_EPOCH", raw) && raw.len > 0 {
+        let parsed = parse_epoch(raw[..]);
+        if parsed >= 0 {
+            return parsed;
+        }
+        write_stderr(str("WARNING: coverage: SOURCE_DATE_EPOCH must be a non-negative ",
+            "decimal integer of Unix seconds; using the wall clock\n"));
+    }
+    return time_ns() / 1000000000;
+}
+
 fn apply_metadata(collector: Collector&, report: Report&) {
     report.tool = "goosetest";
-    report.generated_at = time_ns() / 1000000000;
+    report.generated_at = epoch_seconds(collector.config.epoch);
     report.project = collector.config.project;
     report.profile = collector.config.profile;
     report.suite = collector.config.suite;

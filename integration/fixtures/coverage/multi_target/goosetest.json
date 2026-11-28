@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "name": "core",
+      "entry": "core.goose",
+      "tests": [
+        { "path": "test/core", "kind": "unit" }
+      ]
+    },
+    {
+      "name": "extra",
+      "entry": "extra.goose",
+      "tests": [
+        { "path": "test/extra", "kind": "unit" }
+      ]
+    }
+  ]
+}

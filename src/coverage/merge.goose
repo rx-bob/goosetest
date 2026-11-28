@@ -313,35 +313,32 @@ fn finish_targets(results: ProviderResult[:], order: i64[:], buffers: Buffers&) 
     }
 }
 
+// Union identity is (qualified_name, file), not the name alone. E1.S2 already dropped a
+// same-name, different-file record inside one target, so a name that reaches the union in
+// two files is a genuine declaration compiled by different targets: both records are kept
+// instead of guessing which one the name means. Hits sum only when name and file agree.
 fn dedupe_union(keep_start: i64, buffers: Buffers&) -> i64 {
     var index: i64 = 0;
     while index < buffers.union_hits.len {
         let name = buffers.union_hits[index].qualified_name;
-        let first_file = buffers.union_hits[index].file;
+        let file = buffers.union_hits[index].file;
         var line = buffers.union_hits[index].line;
         var total: i64 = 0;
-        var ambiguous = false;
         var next = index;
-        while next < buffers.union_hits.len && buffers.union_hits[next].qualified_name == name {
-            if buffers.union_hits[next].file != first_file {
-                ambiguous = true;
-            }
+        while next < buffers.union_hits.len && buffers.union_hits[next].qualified_name == name
+            && buffers.union_hits[next].file == file {
             total += buffers.union_hits[next].hits;
             if buffers.union_hits[next].line < line {
                 line = buffers.union_hits[next].line;
             }
             next += 1;
         }
-        if ambiguous {
-            push_warning(buffers, "ambiguous_function", "", name);
-        } else {
-            buffers.kept.push(FunctionHit {
-                    qualified_name: name,
-                    file: first_file,
-                    line: line,
-                    hits: total
-                });
-        }
+        buffers.kept.push(FunctionHit {
+                qualified_name: name,
+                file: file,
+                line: line,
+                hits: total
+            });
         index = next;
     }
     return buffers.kept.len - keep_start;

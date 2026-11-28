@@ -95,7 +95,7 @@ fn test_log_paths(outer: goosetest::Test&) {
     let ignored = str(scratch, "/b.txt");
     assert(write_file(source, "int value;\n"));
     assert(write_file(ignored, "ignored\n"));
-    let log = str(scratch, "/compile.log");
+    let log = str(scratch, "/compiled-c.txt");
     let args: const u8[:][4] = ["-O2", "-c", source, ignored];
     assert(coverage_wrapper::log_arguments(log, args));
     var text: u8[>..] = [];

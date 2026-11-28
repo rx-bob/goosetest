@@ -5,6 +5,7 @@ import os;
 import std;
 
 import goosetest;
+import src.arguments;
 import src.coverage.collector;
 import test_support.filesystem;
 import test_support.selfhost;
@@ -37,6 +38,32 @@ fn test_target_key(outer: goosetest::Test&) {
     assert(coverage::target_key("") == "default");
     assert(coverage::target_key("default") == "default");
     assert(coverage::target_key("linux") == "linux");
+    assert(coverage::valid_target_key("", false));
+    assert(coverage::valid_target_key("linux", true));
+    assert(!coverage::valid_target_key("", true));
+}
+
+fn test_prepare_rejects_invalid_key(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    var arena: u8[>..] = [];
+    var hits: coverage::HitRecord[>..] = [];
+    var files: coverage::Span[>..] = [];
+    var targets: coverage::TargetRecord[>..] = [];
+    var collector = coverage::new_collector(coverage::CollectorConfig {
+            enabled: true,
+            configured: true,
+            project: project[..],
+        }, arena, hits, files, targets);
+    var project_text: u8[>..] = [];
+    var options = arguments::new_options(project_text);
+    let plan = coverage::prepare(collector, options, "../escape", "goosetest_root.goose", "tests");
+    assert(!plan.ready);
+    assert(plan.error == "target key is not a single directory name");
+    assert(plan.child_root[..] == "");
+    // Validation precedes directory creation, so nothing escaped the project.
+    assert(!is_dir(str(project, "/goosetest_generated")));
+    assert(!is_dir(str(scratch, "/escape")));
 }
 
 fn test_failure_marks_collector(outer: goosetest::Test&) {
@@ -213,6 +240,8 @@ fn test_clean_target(outer: goosetest::Test&) {
     filesystem_support::directory(project, "goosetest_generated/coverage/default");
     filesystem_support::directory(project, "goosetest_generated/coverage/default/debug");
     filesystem_support::directory(project, "goosetest_generated/coverage/default/debug/profiles");
+    filesystem_support::directory(project, "goosetest_generated/coverage/other");
+    filesystem_support::directory(project, "goosetest_generated/coverage/other/debug");
     let root = "goosetest_generated/coverage/default/debug";
     filesystem_support::write(project, str(root, "/profiles/1.profraw"), "stale");
     filesystem_support::write(project, str(root, "/profiles/merged.profdata"), "stale");
@@ -220,7 +249,8 @@ fn test_clean_target(outer: goosetest::Test&) {
     filesystem_support::write(project, str(root, "/export.json"), "stale");
     filesystem_support::write(project, str(root, "/merged.profdata"), "stale");
     filesystem_support::write(project, str(root, "/exit.c"), "stale");
-    filesystem_support::write(project, str(root, "/compile.log"), "stale");
+    filesystem_support::write(project, str(root, "/compiled-c.txt"), "stale");
+    filesystem_support::write(project, str(root, "/compile.log"), "legacy stale");
     filesystem_support::write(project, str(root, "/toolchain.txt"), "stale");
     filesystem_support::write(project, str(root, "/compiler-version.txt"), "stale");
     filesystem_support::write(project, str(root, "/unrelated.txt"), "keep");
@@ -228,6 +258,10 @@ fn test_clean_target(outer: goosetest::Test&) {
     filesystem_support::write(project, str(root, "/gcov-pairs/0.gcda"), "stale");
     filesystem_support::write(project, str(root, "/gcov-pairs/0.gcno"), "stale");
     filesystem_support::write(project, str(root, "/gcov-pairs/1.json"), "stale");
+    filesystem_support::write(project, "goosetest_generated/coverage/other/debug/compiled-c.txt",
+        "other target");
+    filesystem_support::directory(project, "coverage");
+    filesystem_support::write(project, "coverage/goose.json", "report");
     with_collector(project[..], "debug") {
         collector =>
         var plan = prepared_plan(collector, "default");
@@ -237,6 +271,7 @@ fn test_clean_target(outer: goosetest::Test&) {
         assert(!file_exists(str(project, "/", root, "/export.json")));
         assert(!file_exists(str(project, "/", root, "/merged.profdata")));
         assert(!file_exists(str(project, "/", root, "/exit.c")));
+        assert(!file_exists(str(project, "/", root, "/compiled-c.txt")));
         assert(!file_exists(str(project, "/", root, "/compile.log")));
         assert(!file_exists(str(project, "/", root, "/toolchain.txt")));
         assert(!file_exists(str(project, "/", root, "/compiler-version.txt")));
@@ -245,6 +280,14 @@ fn test_clean_target(outer: goosetest::Test&) {
         assert(!file_exists(str(project, "/", root, "/gcov-pairs/1.json")));
         assert(file_exists(str(project, "/", root, "/profiles/keep.txt")));
         assert(file_exists(str(project, "/", root, "/unrelated.txt")));
+        // Other targets and the report directory are never part of this target's cleanup.
+        var other: u8[>..] = [];
+        assert(read_file(str(project, "/goosetest_generated/coverage/other/debug/compiled-c.txt"),
+            other));
+        assert(other == "other target");
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/goose.json"), report));
+        assert(report == "report");
     }
 }
 
@@ -260,7 +303,7 @@ fn test_build_environment(outer: goosetest::Test&) {
         assert(entries[1] == "GOOSETEST_COVERAGE_PROVIDER=llvm");
         assert(entries[2] == "GOOSETEST_COVERAGE_REAL_CC=/usr/bin/clang");
         assert(entries[3] == "GOOSETEST_COVERAGE_SHIM=goosetest_generated/coverage/default/debug/exit.c");
-        assert(entries[4] == "GOOSETEST_COVERAGE_LOG=goosetest_generated/coverage/default/debug/compile.log");
+        assert(entries[4] == "GOOSETEST_COVERAGE_LOG=goosetest_generated/coverage/default/debug/compiled-c.txt");
     }
 }
 

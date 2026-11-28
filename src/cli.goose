@@ -167,6 +167,7 @@ fn execute_targets(
     var coverage_targets: coverage::TargetRecord[>..] = [];
     var collector = coverage::new_collector(coverage::CollectorConfig {
             enabled: !options.no_coverage,
+            configured: configuration.configured,
             project: options.project,
             output: options.coverage_output,
             profile: arguments::profile_name(options.profile),
