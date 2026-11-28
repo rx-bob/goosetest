@@ -14,8 +14,17 @@ def recorded(path)
   File.readlines(path).map { |line| JSON.parse(line) }
 end
 
+# A prepared cache partition is created empty, so only compiler output proves it was used.
+def populated(path)
+  path.directory? && !Dir.empty?(path.to_s)
+end
+
 Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   root = Pathname.new(temporary).realpath
+  # Cached artifacts live under <cache-root>/<sha256(project realpath)>.
+  workspace_of = lambda do |base, project|
+    base / Digest::SHA256.hexdigest(project.realpath.to_s)
+  end
   source = root / 'trivial.goose'
   source.write_text("fn main() {}\n")
   sample = root / 'sample.c'
@@ -142,11 +151,6 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   project = root / 'coverage-project'
   (project / 'src').mkdir(parents: true)
   (project / 'test').mkdir
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"../goosetest\";\n" \
-    "import goosetest_generated.runner;\n" \
-    "fn main() { exit(goosetest_generated::run_all()); }\n"
-  )
   (project / 'src/sample.goose').write_text(
     "namespace sample;\nfn called() -> i64 { return 7; }\n" \
     "fn uncalled() -> i64 { return 9; }\n"
@@ -155,7 +159,12 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
     "namespace sample_test;\nimport goosetest;\nimport src.sample;\n" \
     "fn test_called(t: goosetest::Test&) { t.assert_eq(7, sample::called()); }\n"
   )
-  coverage_env = FixtureSupport.environment('GOOSE_HOME' => (root / 'coverage-cache').to_s)
+  cache_base = root / 'workspace'
+  cache_base.mkpath
+  coverage_env = FixtureSupport.environment(
+    'GOOSE_HOME' => (root / 'coverage-cache').to_s,
+    'GOOSETEST_CACHE' => cache_base.to_s
+  )
   default_run = FixtureSupport.run_capture([cli, 'test', '--project', project],
                                            chdir: root, env: coverage_env, timeout: 300)
   FixtureSupport.assert(default_run.status.zero?, 'default coverage run failed',
@@ -246,17 +255,17 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   union_report = FixtureSupport.json_load(union_path)
   FixtureSupport.assert_equal(%w[core extra], union_report['targets'].map { |entry| entry['name'] },
                               'per-target records')
-  FixtureSupport.assert_equal(6, union_report['summary']['functions'], 'union denominator')
-  FixtureSupport.assert_equal(3, union_report['summary']['covered'], 'union covered functions')
+  FixtureSupport.assert_equal(2, union_report['summary']['functions'], 'union denominator')
+  FixtureSupport.assert_equal(1, union_report['summary']['covered'], 'union covered functions')
   FixtureSupport.assert(union_report['warnings'].empty?, 'union reported ambiguous functions',
                         union_report['warnings'])
   union = union_report['files'].to_h do |file|
     [file['path'], file['functions'].to_h { |entry| [entry['qualified_name'], entry['hits']] }]
   end
-  FixtureSupport.assert_equal(1, union.fetch('core.goose').fetch('main'), 'core entry main')
-  FixtureSupport.assert_equal(1, union.fetch('extra.goose').fetch('main'), 'extra entry main')
   FixtureSupport.assert_equal(2, union.fetch('src/shared.goose').fetch('shared::used'),
                               'shared hits summed')
+  FixtureSupport.assert_equal(0, union.fetch('src/shared.goose').fetch('shared::unused'),
+                              'uncalled shared function counted')
   union_digest = FixtureSupport.digest(union_path)
   repeated = FixtureSupport.run_capture([cli, 'test', '--project', multi_project],
                                         chdir: root, env: reproducible, timeout: 600)
@@ -272,7 +281,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   selected_report = FixtureSupport.json_load(union_path)
   FixtureSupport.assert_equal(['core'], selected_report['targets'].map { |entry| entry['name'] },
                               'unselected target appeared')
-  FixtureSupport.assert_equal(['core.goose', 'src/shared.goose'],
+  FixtureSupport.assert_equal(['src/shared.goose'],
                               selected_report['files'].map { |entry| entry['path'] },
                               'unselected target contributed files')
 
@@ -292,8 +301,8 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal('::test_shared', filtered_report['filter'], 'filter literal')
   FixtureSupport.assert_equal('unit', filtered_report['suite'], 'suite literal')
   FixtureSupport.assert_equal(false, filtered_report['incomplete'], 'filtered run incomplete')
-  FixtureSupport.assert_equal(2, filtered_report['summary']['covered'], 'filtered covered')
-  FixtureSupport.assert_equal(2, filtered_report['summary']['hits'], 'filtered hits')
+  FixtureSupport.assert_equal(1, filtered_report['summary']['covered'], 'filtered covered')
+  FixtureSupport.assert_equal(1, filtered_report['summary']['hits'], 'filtered hits')
   filtered_shared = filtered_report['files'].find { |entry| entry['path'] == 'src/shared.goose' }
   filtered_used = filtered_shared['functions'].find do |entry|
     entry['qualified_name'] == 'shared::used'
@@ -317,7 +326,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal(['core'],
                               fail_fast_report['targets'].map { |entry| entry['name'] },
                               'skipped target recorded')
-  FixtureSupport.assert_equal(4, fail_fast_report['summary']['functions'],
+  FixtureSupport.assert_equal(2, fail_fast_report['summary']['functions'],
                               'fail-fast lost the executed target data')
   FixtureSupport.assert(fail_fast_report['files'].none? { |entry| entry['path'] == 'extra.goose' },
                         'skipped target contributed files')
@@ -392,7 +401,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
                         [warm_run.stdout, warm_run.stderr])
   no_data_path = no_data_project / 'coverage/goose.json'
   warm_report = FixtureSupport.json_load(no_data_path)
-  FixtureSupport.assert_equal(6, warm_report['summary']['functions'], 'warm report denominator')
+  FixtureSupport.assert_equal(2, warm_report['summary']['functions'], 'warm report denominator')
   FixtureSupport.assert_equal(false, warm_report['incomplete'], 'warm report incomplete')
   tool_path = root / 'coverage-tools'
   tool_path.mkpath
@@ -428,9 +437,10 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   # a blocked cache directory for one target keeps the sibling's data, marks the run
   # incomplete, and never leaves the report claiming completion.
   blocked_cache = root / 'blocked-cache'
-  (blocked_cache / 'extra').mkpath
-  (blocked_cache / 'extra/debug-coverage').write_text('not a directory')
   blocked_project = materialize.call('blocked-target-project')
+  blocked_target_root = workspace_of.call(blocked_cache, blocked_project)
+  (blocked_target_root / 'goose_home/extra').mkpath
+  (blocked_target_root / 'goose_home/extra/debug-coverage').write_text('not a directory')
   blocked_run = FixtureSupport.run_capture(
     [cli, 'test', '--project', blocked_project, '--cache-root', blocked_cache.to_s],
     chdir: root, env: coverage_env, timeout: 600
@@ -447,16 +457,16 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
                               'sibling target status')
   FixtureSupport.assert_equal('failed', blocked_targets.fetch('extra')['status'],
                               'pre-coverage failed status')
-  FixtureSupport.assert_equal('cannot create the compiler cache directory',
+  FixtureSupport.assert_equal('cannot create the workspace cache directories',
                               blocked_targets.fetch('extra')['error'],
                               'pre-coverage target stage cause')
   FixtureSupport.assert(blocked_targets.fetch('extra')['compiler'] != '',
                         'pre-coverage record dropped the prepared compiler')
   FixtureSupport.assert_equal('llvm', blocked_targets.fetch('extra')['backend'],
                               'pre-coverage record dropped the prepared backend')
-  FixtureSupport.assert_equal(4, blocked_report['summary']['functions'],
+  FixtureSupport.assert_equal(2, blocked_report['summary']['functions'],
                               'pre-coverage run lost sibling data')
-  FixtureSupport.assert_equal(2, blocked_report['summary']['covered'],
+  FixtureSupport.assert_equal(1, blocked_report['summary']['covered'],
                               'pre-coverage run lost sibling coverage')
   FixtureSupport.assert_includes(blocked_run.stdout,
                                  'TARGET extra PROFILE debug: incomplete (status 2)',
@@ -465,11 +475,12 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   # When every selected target fails before coverage, the report still records both instead
   # of falling back to targets:[] with no identity.
   blocked_all = root / 'blocked-cache-all'
-  %w[core extra].each do |name|
-    (blocked_all / name).mkpath
-    (blocked_all / "#{name}/debug-coverage").write_text('not a directory')
-  end
   blocked_all_project = materialize.call('blocked-all-project')
+  blocked_all_root = workspace_of.call(blocked_all, blocked_all_project)
+  %w[core extra].each do |name|
+    (blocked_all_root / 'goose_home' / name).mkpath
+    (blocked_all_root / 'goose_home' / name / 'debug-coverage').write_text('not a directory')
+  end
   blocked_all_run = FixtureSupport.run_capture(
     [cli, 'test', '--project', blocked_all_project, '--cache-root', blocked_all.to_s],
     chdir: root, env: coverage_env, timeout: 600
@@ -484,15 +495,16 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert(blocked_all_report['targets'].all? { |entry| entry['status'] == 'failed' },
                         'all-target statuses')
   FixtureSupport.assert(
-    blocked_all_report['targets'].all? { |entry| entry['error'] == 'cannot create the compiler cache directory' },
+    blocked_all_report['targets'].all? { |entry| entry['error'] == 'cannot create the workspace cache directories' },
     'all-target stage causes'
   )
   FixtureSupport.assert_equal(0, blocked_all_report['summary']['functions'],
                               'all-target denominator')
   FixtureSupport.assert(blocked_all_report['files'].empty?, 'all-target files')
 
-  # Preflight aborts replace a previous success with the incomplete zero document and one
-  # run_incomplete warning; --no-coverage leaves that report untouched.
+  # An invalid identifier is rejected during generation, before the ephemeral root is written:
+  # the previous success becomes one failed target record with no provider scratch, and
+  # --no-coverage leaves that report untouched.
   stale_project = materialize.call('stale-project')
   stale_path = stale_project / 'coverage/goose.json'
   warm = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
@@ -516,17 +528,25 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal(2, overlong.status, 'overlong identifier status')
   FixtureSupport.assert_includes(overlong.stderr, 'test identifier exceeds 48 bytes',
                                  'overlong identifier diagnostic')
-  FixtureSupport.assert_includes(overlong.stderr, 'WARNING: coverage run_incomplete:',
-                                 'preflight abort warning')
+  FixtureSupport.assert(!(stale_project / '.goosetest_runner.goose').exist?,
+                        'generation failure wrote an ephemeral root')
   overlong_report = FixtureSupport.json_load(stale_path)
-  FixtureSupport.assert_equal(true, overlong_report['incomplete'], 'preflight report complete')
-  FixtureSupport.assert(overlong_report['targets'].empty?, 'preflight report claimed targets')
-  FixtureSupport.assert_equal(0, overlong_report['summary']['functions'],
-                              'preflight report kept stale functions')
-  FixtureSupport.assert_equal(1, overlong_report['warnings'].length,
-                              'preflight warning count')
-  FixtureSupport.assert_equal('run_incomplete', overlong_report['warnings'].first['code'],
-                              'preflight warning code')
+  FixtureSupport.assert_equal(true, overlong_report['incomplete'], 'generation report complete')
+  FixtureSupport.assert_equal(%w[core extra],
+                              overlong_report['targets'].map { |entry| entry['name'] },
+                              'generation failure lost a target record')
+  overlong_targets = overlong_report['targets'].to_h { |entry| [entry['name'], entry] }
+  FixtureSupport.assert_equal('failed', overlong_targets.fetch('core')['status'],
+                              'generation failure target status')
+  FixtureSupport.assert_equal('test generation failed', overlong_targets.fetch('core')['error'],
+                              'generation failure target error')
+  FixtureSupport.assert_equal('complete', overlong_targets.fetch('extra')['status'],
+                              'generation failure stopped the sibling target')
+  FixtureSupport.assert_equal(2, overlong_report['summary']['functions'],
+                              'generation failure kept stale functions')
+  FixtureSupport.assert_equal(1, overlong_report['summary']['covered'],
+                              'generation failure kept stale coverage')
+  FixtureSupport.assert(overlong_report['warnings'].empty?, 'generation failure warned')
   overlong_digest = FixtureSupport.digest(stale_path)
   plain_abort = FixtureSupport.run_capture(
     [cli, 'test', '--project', stale_project, '--no-coverage'],
@@ -592,7 +612,7 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
                                          chdir: root, env: reproducible, timeout: 600)
   FixtureSupport.assert(lock_warm.status.zero?, 'lock warm run failed', lock_warm.stderr)
   locked_digest = FixtureSupport.digest(stale_path)
-  lock = File.open(stale_project.to_s, File::RDONLY)
+  lock = File.open((workspace_of.call(cache_base, stale_project) / 'lock').to_s, File::RDONLY)
   FixtureSupport.assert_equal(0, lock.flock(File::LOCK_EX | File::LOCK_NB),
                               'could not hold the project lock')
   begin
@@ -669,15 +689,16 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal(['core'], excluded_report['targets'].map { |entry| entry['name'] },
                               'excluded target recorded')
   FixtureSupport.assert_equal(false, excluded_report['incomplete'], 'excluded run incomplete')
-  FixtureSupport.assert(!(excluded_project / 'goosetest_generated/cache/extra').exist?,
+  excluded_ws = workspace_of.call(cache_base, excluded_project)
+  FixtureSupport.assert(!(excluded_ws / 'goose_home/extra').exist?,
                         'excluded target compiler cache created')
-  profile_dir = excluded_project / 'goosetest_generated/coverage/core/debug/profiles'
+  profile_dir = excluded_ws / 'coverage/core/debug/profiles'
   (profile_dir / 'deep').mkpath
   (profile_dir / 'stale.profraw').write_text('stale')
   (profile_dir / 'stale.profdata').write_text('stale')
   (profile_dir / 'deep/old.profraw').write_text('deep')
   (profile_dir / 'deep/old.gcda').write_text('deep')
-  extra_profile = excluded_project / 'goosetest_generated/coverage/extra/debug/profiles'
+  extra_profile = excluded_ws / 'coverage/extra/debug/profiles'
   extra_profile.mkpath
   (extra_profile / 'keep.profraw').write_text('other')
   stale_run = FixtureSupport.run_capture(
@@ -703,9 +724,10 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
     chdir: root, env: coverage_env.merge('PATH' => tool_path.to_s), timeout: 600
   )
   FixtureSupport.assert(corner_run.status.zero?, 'corner run changed status', corner_run.stderr)
-  FixtureSupport.assert((corner_project / 'goosetest_generated/cache/core/debug').directory?,
+  corner_ws = workspace_of.call(cache_base, corner_project)
+  FixtureSupport.assert(populated(corner_ws / 'goose_home/core/debug'),
                         'unprepared coverage build missed the plain partition')
-  FixtureSupport.assert(!(corner_project / 'goosetest_generated/cache/core/debug-coverage').exist?,
+  FixtureSupport.assert(!populated(corner_ws / 'goose_home/core/debug-coverage'),
                         'unprepared coverage build used the coverage partition')
 
   # Structural cost guarantees: a compiler shim counts builds, each target prints an
@@ -771,11 +793,12 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal(%w[complete complete],
                               counted_report['targets'].map { |entry| entry['status'] },
                               'counting report target statuses')
-  FixtureSupport.assert_equal(6, counted_report['summary']['functions'],
+  FixtureSupport.assert_equal(2, counted_report['summary']['functions'],
                               'counting report denominator')
-  FixtureSupport.assert((counting / 'goosetest_generated/cache/core/debug-coverage').directory?,
+  counting_ws = workspace_of.call(cache_base, counting)
+  FixtureSupport.assert(populated(counting_ws / 'goose_home/core/debug-coverage'),
                         'coverage cache partition missing')
-  FixtureSupport.assert(!(counting / 'goosetest_generated/cache/core/debug').exist?,
+  FixtureSupport.assert(!populated(counting_ws / 'goose_home/core/debug'),
                         'coverage reused the plain cache partition')
 
   plain = materialize.call('plain-project')
@@ -798,12 +821,13 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   end
   FixtureSupport.assert(!provider_log.exist? || File.zero?(provider_log),
                         '--no-coverage invoked a provider tool')
-  FixtureSupport.assert(!(plain / 'goosetest_generated/coverage').exist?,
+  plain_ws = workspace_of.call(cache_base, plain)
+  FixtureSupport.assert(!(plain_ws / 'coverage').exist?,
                         '--no-coverage wrote coverage artifacts')
   FixtureSupport.assert(!(plain / 'coverage').exist?, '--no-coverage wrote a report')
-  FixtureSupport.assert((plain / 'goosetest_generated/cache/core/debug').directory?,
+  FixtureSupport.assert(populated(plain_ws / 'goose_home/core/debug'),
                         '--no-coverage cache partition missing')
-  FixtureSupport.assert(!(plain / 'goosetest_generated/cache/core/debug-coverage').exist?,
+  FixtureSupport.assert(!populated(plain_ws / 'goose_home/core/debug-coverage'),
                         '--no-coverage used the instrumented cache partition')
 end
 

@@ -176,8 +176,10 @@ fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> PipelineO
     var options = arguments::new_options(project_buf);
     options.project.append(project[..]);
     options.compiler.append(str(root, "/fake-goose"));
-    let fd = filesystem::open_project(project[..]);
+    var workspace: u8[>..] = [];
+    let fd = staging::workspace(project[..], "", workspace);
     assert(fd >= 0);
+    assert(filesystem::close_project(fd) == 0);
     var arena: u8[>..] = [];
     var hits: coverage::HitRecord[>..] = [];
     var files: coverage::Span[>..] = [];
@@ -188,16 +190,21 @@ fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> PipelineO
             output: "coverage/goose.json",
             profile: "debug",
         }, arena, hits, files, targets);
+    var binary: u8[>..] = [];
+    binary = str(project[..], "/tests");
+    var completion: u8[>..] = [];
+    completion = str(project[..], "/completion");
     let result = command::build_and_execute(options, command::Execution {
             target: command::Target {
                 name: "",
-                entry: "goosetest_root.goose",
+                build: "",
+                workspace: workspace[..],
             },
-            binary_path: "tests",
-            completion_path: "completion",
-            fd: fd,
+            key: "default",
+            workspace: workspace[..],
+            binary_path: binary[..],
+            completion_path: completion[..],
         }, collector, ready_plan(project[..], root));
-    assert(filesystem::close_project(fd) == 0);
     var outcome = PipelineOutcome {
         status: result.status,
         continue_allowed: result.continue_allowed,

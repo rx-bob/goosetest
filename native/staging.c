@@ -802,19 +802,30 @@ static void ephemeral_install_handlers(void) {
     }
 }
 
+// Consecutive targets rewrite the same ephemeral names, so a new registration replaces every
+// existing entry for that name instead of consuming another slot.
 static int ephemeral_register(int directory, const char *name) {
     int copy = dup(directory);
     if (copy < 0) return errno;
     fcntl(copy, F_SETFD, FD_CLOEXEC);
+    int slot = -1;
     for (int index = 0; index < GT_EPHEMERAL_SLOTS; ++index) {
-        if (ephemeral_active[index].fd < 0) {
-            ephemeral_active[index].fd = copy;
-            strcpy(ephemeral_active[index].name, name);
-            return 0;
+        if (ephemeral_active[index].fd >= 0 && !strcmp(ephemeral_active[index].name, name)) {
+            close(ephemeral_active[index].fd);
+            ephemeral_active[index].fd = -1;
+            ephemeral_active[index].name[0] = 0;
+            if (slot < 0) slot = index;
+        } else if (ephemeral_active[index].fd < 0 && slot < 0) {
+            slot = index;
         }
     }
-    close(copy);
-    return EMFILE;
+    if (slot < 0) {
+        close(copy);
+        return EMFILE;
+    }
+    ephemeral_active[slot].fd = copy;
+    strcpy(ephemeral_active[slot].name, name);
+    return 0;
 }
 
 static void ephemeral_unregister(const char *name) {
@@ -823,7 +834,6 @@ static void ephemeral_unregister(const char *name) {
             close(ephemeral_active[index].fd);
             ephemeral_active[index].fd = -1;
             ephemeral_active[index].name[0] = 0;
-            return;
         }
     }
 }

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "name": "selfhost",
+      "tests": [
+        { "path": "test", "kind": "unit" },
+        { "path": "integration", "kind": "integration" }
+      ],
+      "build": "goosetest_root.build",
+      "setup": "test_support.hooks::prepare",
+      "teardown": "test_support.hooks::cleanup"
+    }
+  ]
+}
