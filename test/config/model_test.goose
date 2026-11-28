@@ -10,7 +10,8 @@ fn test_owned_model(outer: goosetest::Test&) {
     var roots: config::TestRoot[>..] = [];
     var exclusions: config::Exclusion[>..] = [];
     var pairs: config::MirrorPair[>..] = [];
-    var configuration = config::new_configuration(text, targets, roots, exclusions, pairs);
+    var packages: config::Package[>..] = [];
+    var configuration = config::new_configuration(text, targets, roots, exclusions, pairs, packages);
     configuration.text.append("core");
     let name = config::Span {
         offset: 0,
@@ -18,7 +19,11 @@ fn test_owned_model(outer: goosetest::Test&) {
     };
     configuration.targets.push(config::Target {
             name: name,
-            entry: name,
+            build: config::absent_span(),
+            setup: config::absent_span(),
+            teardown: config::absent_span(),
+            package_start: 0,
+            package_count: 0,
             root_start: 0,
             root_count: 0,
             exclusion_start: 0,
@@ -28,5 +33,8 @@ fn test_owned_model(outer: goosetest::Test&) {
             policy: config::MirrorPolicy.Off,
         });
     assert(config::text_value(configuration, configuration.targets[0].name) == "core");
+    assert(config::target_build(configuration, configuration.targets[0]) == "");
+    assert(config::target_setup(configuration, configuration.targets[0]) == "");
+    assert(config::target_teardown(configuration, configuration.targets[0]) == "");
     assert(configuration.targets[0].policy == config::MirrorPolicy.Off);
 }

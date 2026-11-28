@@ -184,13 +184,15 @@ fn test_configured_exclusions_helpers(outer: goosetest::Test&) {
     if lock_rejected {
         assert(filesystem_support::chmod(rejected, 0) == 0);
     }
-    filesystem_support::write(root, "goosetest.json", "{\"version\":1,\"targets\":[{\"name\":\"core\",\"entry\":\"root.goose\",\"tests\":[{\"path\":\"tests/request\",\"kind\":\"unit\"}],\"exclude\":[\"tests/request/rejections/\",\"tests/request/example_test.goose\"],\"mirror\":{\"policy\":\"off\",\"pairs\":[]}}]}");
+    filesystem_support::write(root, "goosetest.json", "{\"version\":1,\"targets\":[{\"name\":\"core\",\"tests\":[{\"path\":\"tests/request\",\"kind\":\"unit\"}],\"exclude\":[\"tests/request/rejections/\",\"tests/request/example_test.goose\"],\"mirror\":{\"policy\":\"off\",\"pairs\":[]}}]}");
     var config_text: u8[>..] = [];
     var targets: config::Target[>..] = [];
     var config_roots: config::TestRoot[>..] = [];
     var config_exclusions: config::Exclusion[>..] = [];
     var config_pairs: config::MirrorPair[>..] = [];
-    var configuration = config::new_configuration(config_text, targets, config_roots, config_exclusions, config_pairs);
+    var config_packages: config::Package[>..] = [];
+    var configuration = config::new_configuration(config_text, targets, config_roots,
+        config_exclusions, config_pairs, config_packages);
     assert(config::load(configuration, root) == 0);
     var files: discovery::SourceFile[>..] = [];
     var roots: discovery::RootRecord[>..] = [];
@@ -237,13 +239,16 @@ fn test_configured_bad_suite_missing_root(outer: goosetest::Test&) {
     filesystem_support::directory(root, "tests");
     filesystem_support::directory(root, "tests/unit");
     filesystem_support::write(root, "tests/unit/broken_test.goose", "namespace broken;");
-    filesystem_support::write(root, "goosetest.json", "{\"version\":1,\"targets\":[{\"name\":\"core\",\"entry\":\"root.goose\",\"tests\":[{\"path\":\"tests/unit\",\"kind\":\"unit\"}]}]}");
+    filesystem_support::write(root, "goosetest.json",
+        "{\"version\":1,\"targets\":[{\"name\":\"core\",\"tests\":[{\"path\":\"tests/unit\",\"kind\":\"unit\"}]}]}");
     var config_text: u8[>..] = [];
     var targets: config::Target[>..] = [];
     var config_roots: config::TestRoot[>..] = [];
     var config_exclusions: config::Exclusion[>..] = [];
     var config_pairs: config::MirrorPair[>..] = [];
-    var configuration = config::new_configuration(config_text, targets, config_roots, config_exclusions, config_pairs);
+    var config_packages: config::Package[>..] = [];
+    var configuration = config::new_configuration(config_text, targets, config_roots,
+        config_exclusions, config_pairs, config_packages);
     assert(config::load(configuration, root) == 0);
     filesystem_support::with_inventory() {
         inventory =>
@@ -260,14 +265,16 @@ fn test_configured_bad_suite_missing_root(outer: goosetest::Test&) {
         assert(audit.disabled);
         assert(discovery::manifest_status(manifest) == 2);
     }
-    filesystem_support::write(root, "goosetest.json", "{\"version\":1,\"targets\":[{\"name\":\"core\",\"entry\":\"root.goose\",\"tests\":[{\"path\":\"tests/missing\",\"kind\":\"unit\"}]}]}");
+    filesystem_support::write(root, "goosetest.json",
+        "{\"version\":1,\"targets\":[{\"name\":\"core\",\"tests\":[{\"path\":\"tests/missing\",\"kind\":\"unit\"}]}]}");
     var missing_text: u8[>..] = [];
     var missing_targets: config::Target[>..] = [];
     var missing_roots: config::TestRoot[>..] = [];
     var missing_exclusions: config::Exclusion[>..] = [];
     var missing_pairs: config::MirrorPair[>..] = [];
+    var missing_packages: config::Package[>..] = [];
     var missing_config = config::new_configuration(missing_text, missing_targets, missing_roots,
-        missing_exclusions, missing_pairs);
+        missing_exclusions, missing_pairs, missing_packages);
     assert(config::load(missing_config, root) == 0);
     filesystem_support::with_inventory() {
         inventory =>
@@ -285,13 +292,14 @@ fn test_configured_unreadable_suite(outer: goosetest::Test&) {
     let file = str(root, "/tests/locked_test.goose");
     assert(filesystem_support::chmod(file, 0) == 0);
     filesystem_support::write(root, "goosetest.json",
-        "{\"version\":1,\"targets\":[{\"name\":\"core\",\"entry\":\"root.goose\",\"tests\":[{\"path\":\"tests\",\"kind\":\"unit\"}]}]}");
+        "{\"version\":1,\"targets\":[{\"name\":\"core\",\"tests\":[{\"path\":\"tests\",\"kind\":\"unit\"}]}]}");
     var config_text: u8[>..] = [];
     var targets: config::Target[>..] = [];
     var config_roots: config::TestRoot[>..] = [];
     var exclusions: config::Exclusion[>..] = [];
     var pairs: config::MirrorPair[>..] = [];
-    var configuration = config::new_configuration(config_text, targets, config_roots, exclusions, pairs);
+    var packages: config::Package[>..] = [];
+    var configuration = config::new_configuration(config_text, targets, config_roots, exclusions, pairs, packages);
     assert(config::load(configuration, root) == 0);
     filesystem_support::with_inventory() {
         inventory =>

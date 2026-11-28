@@ -8,9 +8,12 @@ import src.config.validation;
 struct AllowedFields {
     a: const u8[:],
     b: const u8[:],
-    c: const u8[:],
-    d: const u8[:],
-    e: const u8[:],
+    c: const u8[:] = "",
+    d: const u8[:] = "",
+    e: const u8[:] = "",
+    f: const u8[:] = "",
+    g: const u8[:] = "",
+    h: const u8[:] = "",
 }
 
 struct MirrorHeader {
@@ -81,6 +84,57 @@ fn decode_exclusions(configuration: Configuration&, tokens: JsonToken[>..]&, exc
                 target: target
             });
         item = tokens[item].end;
+    }
+    return true;
+}
+
+// Package objects are flat name/source maps. A target-level map carries its target index so
+// consumers can resolve it over the top-level map with the same record shape.
+fn decode_packages(configuration: Configuration&, tokens: JsonToken[>..]&, packages: i64, target: i64) -> bool {
+    if packages < 0 {
+        return true;
+    }
+    let field: const u8[:] = if target < 0 {
+        "packages"
+    } else {
+        "targets.packages"
+    };
+    if tokens[packages].kind != JsonKind.Object {
+        configuration.error = "expected object";
+        configuration.field = field;
+        return false;
+    }
+    let start = configuration.packages.len;
+    var index = packages + 1;
+    while index < tokens[packages].end {
+        if configuration.packages.len - start >= MAX_PACKAGES {
+            configuration.error = "package count exceeds 64";
+            configuration.field = field;
+            return false;
+        }
+        let source = index + 1;
+        if tokens[index].kind != JsonKind.String || tokens[source].kind != JsonKind.String {
+            configuration.error = "expected package source string";
+            configuration.field = field;
+            return false;
+        }
+        let name = token_text(configuration, tokens[index]);
+        if !valid_package_name(name) {
+            configuration.error = "invalid package name";
+            configuration.field = field;
+            return false;
+        }
+        if token_text(configuration, tokens[source]).len == 0 {
+            configuration.error = "package source must not be empty";
+            configuration.field = field;
+            return false;
+        }
+        configuration.packages.push(Package {
+                name: tokens[index].text,
+                source: tokens[source].text,
+                target: target
+            });
+        index = tokens[source].end;
     }
     return true;
 }
@@ -345,7 +399,10 @@ fn has_unknown(configuration: Configuration&, tokens: JsonToken[>..]&, object: i
         if equal(value, allowed.a) || equal(value, allowed.b)
             || (allowed.c.len > 0 && equal(value, allowed.c))
             || (allowed.d.len > 0 && equal(value, allowed.d))
-            || (allowed.e.len > 0 && equal(value, allowed.e)) {
+            || (allowed.e.len > 0 && equal(value, allowed.e))
+            || (allowed.f.len > 0 && equal(value, allowed.f))
+            || (allowed.g.len > 0 && equal(value, allowed.g))
+            || (allowed.h.len > 0 && equal(value, allowed.h)) {
             known = true;
         }
         if !known {

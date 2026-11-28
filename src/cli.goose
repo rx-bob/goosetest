@@ -65,8 +65,9 @@ fn run(options: arguments::Options&) -> i32 {
     var config_roots: config::TestRoot[>..] = [];
     var config_exclusions: config::Exclusion[>..] = [];
     var config_pairs: config::MirrorPair[>..] = [];
+    var config_packages: config::Package[>..] = [];
     var configuration = config::new_configuration(
-        config_text, config_targets, config_roots, config_exclusions, config_pairs
+        config_text, config_targets, config_roots, config_exclusions, config_pairs, config_packages
     );
     if config::load(configuration, options.project) != 0 {
         write_stderr(str("ERROR: ", configuration.field, ": ", configuration.error, "\n"));
@@ -452,6 +453,11 @@ fn resolve_targets(options: arguments::Options&, configuration: config::Configur
     return true;
 }
 
+// Configured targets have no authored root: one deterministic ephemeral root is generated
+// per target and unlinked immediately after goose build. The path is fixed so GOOSE_HOME
+// incremental caches stay warm across runs.
+let CONFIGURED_ENTRY = ".goosetest_runner.goose";
+
 fn selected_target(configuration: config::Configuration&, target_index: i64) -> command::Target {
     if target_index < 0 {
         return command::Target {
@@ -462,7 +468,7 @@ fn selected_target(configuration: config::Configuration&, target_index: i64) -> 
     let target = configuration.targets[target_index];
     return command::Target {
         name: config::text_value(configuration, target.name),
-        entry: config::text_value(configuration, target.entry),
+        entry: CONFIGURED_ENTRY,
     };
 }
 
