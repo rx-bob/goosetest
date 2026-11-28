@@ -293,7 +293,9 @@ cancelled), while `targets[].status` in the report reports coverage state
 (complete, incomplete, failed, not run). The two axes are independent: a run whose
 coverage provider is unavailable can pass its tests while the report records its
 coverage target as failed, and `incomplete` then describes the coverage run rather
-than the test outcome.
+than the test outcome. See [the coverage schema](../docs/coverage.md) for every
+field, provider support, accuracy labels, and the independent verification
+commands.
 
 Status 0 means completed passing tests, 1 means ordinary assertion failures,
 and 2 means usage, validation, generation, artifacts, compiler, fatal runtime,

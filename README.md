@@ -80,3 +80,31 @@ goosetest test --project . --filter test_addition --fail-fast
 goosetest test --project . --target core --profile debug --offline
 goosetest test --project . --target core --profile optimized --offline
 ```
+
+## Coverage
+
+Every `goosetest test` run collects function coverage and writes
+`coverage/goose.json`. A summary line follows the target summary:
+
+```text
+Coverage: 2/3 functions (66.66%) -> coverage/goose.json
+```
+
+```sh
+# Write somewhere else
+goosetest test --project . --coverage-output build/coverage.json
+
+# Skip collection and leave an existing report untouched
+goosetest test --project . --no-coverage
+
+# Make coverage errors fatal (CI gates); default mode warns and keeps test status
+goosetest test --project . --coverage-strict
+```
+
+The report is schema version 1, function-level, and current-run only. Clang uses
+LLVM profiles; GNU gcc uses gcov (approximate under `-O2`); unsupported compilers
+warn and skip. Coverage builds use a separate compiler cache partition, so
+toggling coverage may rebuild. `/coverage/` is git-ignored. See
+[docs/coverage.md](docs/coverage.md) for the full schema, lifecycle, provider
+support, and verification commands.
+

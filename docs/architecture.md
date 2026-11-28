@@ -30,6 +30,16 @@ CLI's native filesystem or process adapters.
    test output.
 6. Generated wrappers call the runtime through case and phase recovery boundaries.
    The console reporter consumes finalized records; the root propagates status.
+7. Coverage is default-on for `test`. The compiler runs through the CLI's own
+   wrapper mode, which forwards to the real C compiler with LLVM profile or gcov
+   instrumentation and links an `_Exit` flush shim (Goose exits through `_Exit`,
+   bypassing `atexit`). Instrumented builds use the
+   `<profile>-coverage` cache partition. After each target, provider output is
+   parsed with bounded streaming scanners and mapped through the generated-C
+   `gs_file` set and the Goose declaration index. One union report is rendered
+   once and published atomically after the target loop; per-target reports are
+   never written. `--no-coverage` adds no wrapper, no `--cc`, and invokes no
+   provider tool. See [coverage](coverage.md).
 
 Each authored entry declares package imports and generated orchestration. Its
 optional adjacent `.build` sidecar declares executable-specific native sources.
@@ -73,6 +83,9 @@ limits are fixed in the CLI; they are not configuration flags.
 | CLI stage deadlines | Compilation 120 seconds; execution 120 seconds; termination grace 1 second. |
 | Process adapter | 256 arguments; packed argv at most 65,536 bytes; cwd at most 4,096 bytes; deadline 1–86,400,000 ms; grace 0–60,000 ms. |
 | Selection text | Literal filter at most 4,096 bytes. |
+| Coverage model | 65,536 files; 65,536 functions; 4,096 name bytes; 1,024 warnings; 8,388,608 report bytes. |
+| Provider parsing | Streaming 65,536-byte chunks; 64 MiB export/paired-object cap; 1,000,000 symbols; 8,388,608 name-storage bytes; 1,024 warnings. |
+| gcov export | 256 pairs; 64 MiB per paired object; 4,096 object files; 600-second aggregate deadline. |
 
 Generated runners set case capacity from the full discovered manifest and compute
 metadata capacity from emitted identities and hook/skip records. They retain the
@@ -97,7 +110,8 @@ A separate Ruby parent compares lexical source inventory, CLI listing, and
 actual PASS rows, then injects failures into disposable copies and checks exact
 statuses and diagnostics. Independent matrices cover legacy and configured
 discovery, both profiles, target/native isolation, ownership, lifecycle, process
-cancellation, and finite boundaries. Silly and Promptnook adoption fixtures use
+cancellation, finite boundaries, and coverage (clang, GNU gcc where available,
+and the independent JSON contract verifier). Silly and Promptnook adoption fixtures use
 recorded source snapshots; they do not mutate or require those application
 checkouts. Parent-owned temporary directories and bounded process waits keep
 verification artifacts separate from authored source. See the
