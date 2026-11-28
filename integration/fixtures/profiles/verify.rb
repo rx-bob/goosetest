@@ -200,6 +200,31 @@ Dir.mktmpdir('goosetest-profile-') do |temporary|
   assert_equal(partition.to_s, record['home'])
   assert_equal('keep', (partition / 'owned-by-compiler-cache').read_text)
 
+  # Without --cache-root or GOOSETEST_CACHE, XDG_CACHE_HOME/goosetest is next; HOME/.cache
+  # is the final fallback.
+  write_case(project, test_root, 0)
+  xdg = work / 'xdg ;$(literal)'
+  xdg_env = env.merge('XDG_CACHE_HOME' => xdg.to_s)
+  xdg_env.delete('GOOSETEST_CACHE')
+  run_fixture(cli, ['test', '--project', project, '--compiler', compiler], work, xdg_env)
+  xdg_partition = workspace(xdg / 'goosetest', project) / 'goose_home/default/debug'
+  record = compiler_record(log, compiler_argv(project, xdg / 'goosetest', 'default', '-O0',
+                                              '--debug'))
+  assert_equal(xdg_partition.to_s, record['home'], 'XDG cache home')
+  assert(xdg_partition.directory?)
+
+  write_case(project, test_root, 0)
+  fake_home = work / 'home ;$(literal)'
+  home_env = env.merge('HOME' => fake_home.to_s)
+  home_env.delete('GOOSETEST_CACHE')
+  home_env.delete('XDG_CACHE_HOME')
+  run_fixture(cli, ['test', '--project', project, '--compiler', compiler], work, home_env)
+  home_partition = workspace(fake_home / '.cache/goosetest', project) / 'goose_home/default/debug'
+  record = compiler_record(log, compiler_argv(project, fake_home / '.cache/goosetest', 'default',
+                                              '-O0', '--debug'))
+  assert_equal(home_partition.to_s, record['home'], 'HOME cache home')
+  assert(home_partition.directory?)
+
   # A relative base is rejected outright, and bare compiler names still resolve through PATH.
   write_case(project, test_root, 0)
   relative_root = 'relative cache ;$(literal)'
