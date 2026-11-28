@@ -4,9 +4,11 @@ namespace coverage_runner_test;
 import std;
 
 import goosetest;
+import src.arguments;
 import src.coverage.collector;
 import src.coverage.model;
 import src.coverage.runner;
+import src.execution.build;
 import test_support.filesystem;
 import test_support.selfhost;
 
@@ -531,6 +533,28 @@ fn test_preflight_abort_document(outer: goosetest::Test&) {
         assert(find(report[..], "\"suite\":\"unit\"") >= 0);
         assert(find(report[..], "\"filtered\":true") >= 0);
     }
+}
+
+// Coverage and non-coverage builds use distinct cache partitions, and the plain path keeps
+// its historical shape so toggling coverage is explicit and may rebuild.
+fn test_cache_partition(outer: goosetest::Test&) {
+    var plain: u8[>..] = [];
+    assert(build::cache_home(plain, "", "default", arguments::Profile.Debug, false));
+    assert(plain == "./goosetest_generated/cache/default/debug");
+    var covered: u8[>..] = [];
+    assert(build::cache_home(covered, "", "default", arguments::Profile.Debug, true));
+    assert(covered == "./goosetest_generated/cache/default/debug-coverage");
+    assert(covered != plain);
+    var covered_optimized: u8[>..] = [];
+    assert(build::cache_home(covered_optimized, "/tmp/cache", "core",
+        arguments::Profile.Optimized, true));
+    assert(covered_optimized == "/tmp/cache/core/optimized-coverage");
+    var plain_optimized: u8[>..] = [];
+    assert(build::cache_home(plain_optimized, "/tmp/cache", "core",
+        arguments::Profile.Optimized, false));
+    assert(plain_optimized == "/tmp/cache/core/optimized");
+    assert(covered_optimized != plain_optimized);
+    outer.assert_true(covered.len > plain.len);
 }
 
 // has_target is the guard that keeps a pre-coverage failure record from duplicating a

@@ -144,9 +144,10 @@ decimals). File and target summaries use the same shape.
 | `summary` | object | Summary over this target's functions. |
 
 `warnings[]` records have `code`, `target` (empty for run-level warnings), and a
-deterministic bounded `message`. Common codes include `ambiguous_function`,
-`coverage_symbol_conflict`, `no_provider_data`, and `run_incomplete`, plus provider
-mapping and report-stage warnings.
+deterministic bounded `message`. Report-level codes include `ambiguous_function`,
+`no_provider_data`, and `run_incomplete`. Provider mapping diagnostics (for
+example `coverage_symbol_conflict`) and report-stage write warnings are printed
+to stderr for the operator and are not serialized into this array.
 
 ## Example
 

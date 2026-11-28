@@ -239,19 +239,6 @@ fn export_coverage(tools: Tools, binary: const u8[:], profdata: const u8[:], out
     return ProviderError.None;
 }
 
-fn parse_result(path: const u8[:], buffers: ParseBuffers&) -> ProviderError {
-    let parsed = parse_export(path, buffers);
-    if parsed.error == ParseError.None {
-        return ProviderError.None;
-    }
-    return ProviderError.Parse;
-}
-
-fn map_result(parsed: ParseResult, index: SourceIndexBuffers&,
-    buffers: MappingBuffers&) -> MappingResult {
-    return map(parsed.symbols, index, buffers);
-}
-
 fn trim_end(value: u8[>..]&) {
     while value.len > 0 && (value[value.len - 1] == '\n' || value[value.len - 1] == '\r'
         || value[value.len - 1] == ' ') {
