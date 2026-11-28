@@ -27,3 +27,7 @@ extern fn close_directory(handle: i64) -> i32 = "gt_fs_close_directory";
 extern fn read(parent: i32, name: const u8[:], out: u8[>..]&, budget: i64) -> i32 = "gt_fs_read";
 
 extern fn missing(result: i32) -> i32 = "gt_fs_missing";
+
+// Appends the canonical absolute path of the running executable; negative POSIX errno on
+// failure. The path is resolved once by realpath, so callers walk real parent directories.
+extern fn executable_path(out: u8[>..]&) -> i32 = "gt_fs_executable_path";
