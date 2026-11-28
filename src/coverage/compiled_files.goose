@@ -16,7 +16,7 @@ enum CompiledScanError {
 }
 
 struct CompiledLimits {
-    max_source_bytes: i64 = 16777216,
+    max_source_bytes: i64 = 268435456,
     max_log_bytes: i64 = 1048576,
     max_log_entries: i64 = 4096,
     max_files: i64 = 65536,

@@ -17,7 +17,7 @@ enum ParseError {
     ExportLimit
 }
 struct ParseLimits {
-    max_export_bytes: i64 = 67108864,
+    max_export_bytes: i64 = 268435456,
     max_symbols: i64 = 1000000,
     max_name_bytes: i64 = 4096,
     max_name_storage_bytes: i64 = 8388608,

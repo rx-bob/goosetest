@@ -18,7 +18,7 @@ enum GcovParseError {
     JsonLimit,
 }
 struct GcovParseLimits {
-    max_json_bytes: i64 = 67108864,
+    max_json_bytes: i64 = 268435456,
     max_files: i64 = 256,
     max_file_entries: i64 = 4096,
     max_symbols: i64 = 1000000,
