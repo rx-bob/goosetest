@@ -180,8 +180,8 @@ fn test_toolchain_variants(outer: goosetest::Test&) {
     assert(same_line == "/usr/bin/clang");
     var crlf: u8[>..] = [];
     assert(coverage::toolchain_compiler(
-        "C compiler:   gcc 16.2.0, found GOOSE_CC\r\n\t/opt/homebrew/bin/gcc-16\r\n", crlf));
-    assert(crlf == "/opt/homebrew/bin/gcc-16");
+        "C compiler:   gcc 16.2.0, found GOOSE_CC\r\n\t/toolchain/bin/gcc-16\r\n", crlf));
+    assert(crlf == "/toolchain/bin/gcc-16");
     var unindented: u8[>..] = [];
     assert(coverage::toolchain_compiler("C compiler: gcc 13.2.0\n/tmp/toolchain/cc\n", unindented));
     assert(unindented == "/tmp/toolchain/cc");

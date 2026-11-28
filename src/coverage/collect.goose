@@ -234,7 +234,7 @@ fn gcov_profiles(plan: TargetPlan, storage: u8[>..]&,
 }
 
 fn gcov_input(project: const u8[:], plan: TargetPlan, compiler_home: const u8[:],
-    input: GcovExportInput&) -> bool {
+    generated: const u8[:], input: GcovExportInput&) -> bool {
     var resolved: u8[>..] = [];
     if !project_path(project, compiler_home, resolved) {
         return false;
@@ -243,6 +243,7 @@ fn gcov_input(project: const u8[:], plan: TargetPlan, compiler_home: const u8[:]
     input.pairs_dir.append(str(plan.tool_root, "/gcov-pairs")[..]);
     input.cache_root.append(resolved[..]);
     input.object_root.append(plan.object_root[..]);
+    input.source.append(generated);
     return true;
 }
 
@@ -296,12 +297,16 @@ fn collect_gcov(collector: Collector&, plan: TargetPlan, compiler_home: const u8
     var input = GcovExportInput {
         ..
     };
-    let problem = source_problem(collector.config.project, plan.entry, plan.target,
-        compiler_home, compiled, index);
+    var generated: u8[>..] = [];
+    if !find_generated_c(collector.config.project, compiler_home, plan.entry, generated) {
+        return fail_gcov(collector, plan, process_status, "generated C file is missing");
+    }
+    let problem = source_scan(collector.config.project, plan.entry, plan.target, generated[..],
+        compiled, index);
     if problem.len > 0 {
         return fail_gcov(collector, plan, process_status, problem);
     }
-    if !gcov_input(collector.config.project, plan, compiler_home, input) {
+    if !gcov_input(collector.config.project, plan, compiler_home, generated[..], input) {
         return fail_gcov(collector, plan, process_status,
             "gcov object files are missing for the collected profiles");
     }
@@ -314,15 +319,18 @@ fn collect_gcov(collector: Collector&, plan: TargetPlan, compiler_home: const u8
 }
 
 fn report_export(collector: Collector&, plan: TargetPlan, process_status: i32,
-    exported: GcovExportError, warnings: Warning[:]) -> bool {
+    exported: GcovExportResult, warnings: Warning[:]) -> bool {
     for warning in warnings {
         warn_mapping(warning);
     }
-    if exported == GcovExportError.None {
+    if exported.error == GcovExportError.None {
         return true;
     }
-    fail_target(collector, plan, plan.target, process_status, gcov_export_text(exported));
-    return false;
+    var text = gcov_export_text(exported.error);
+    if exported.message.len > 0 {
+        return fail_target(collector, plan, plan.target, process_status, exported.message[..]);
+    }
+    return fail_target(collector, plan, plan.target, process_status, text);
 }
 
 fn source_problem(project: const u8[:], entry: const u8[:], target: const u8[:],
@@ -331,8 +339,14 @@ fn source_problem(project: const u8[:], entry: const u8[:], target: const u8[:],
     if !find_generated_c(project, compiler_home, entry, generated) {
         return "generated C file is missing";
     }
+    return source_scan(project, entry, target, generated[..], compiled, index);
+}
+
+fn source_scan(project: const u8[:], entry: const u8[:], target: const u8[:],
+    generated: const u8[:], compiled: CompiledBuffers&,
+    index: SourceIndexBuffers&) -> const u8[:] {
     var generated_text: u8[>..] = [];
-    if !read_file(generated[..], generated_text) {
+    if !read_file(generated, generated_text) {
         return "generated C file is unreadable";
     }
     let roots: const u8[:][0] = [];

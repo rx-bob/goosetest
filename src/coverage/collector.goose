@@ -6,6 +6,7 @@ import std;
 
 import src.arguments;
 import src.coverage.gcov;
+import src.coverage.gcov_export;
 import src.coverage.llvm;
 import src.coverage.merge;
 import src.coverage.model;
@@ -278,6 +279,9 @@ fn clean_target(plan: TargetPlan&) -> bool {
         return false;
     }
     if !gcov_clean(str(plan.tool_root, "/profiles")) {
+        return false;
+    }
+    if !gcov_pairs_clean(str(plan.tool_root, "/gcov-pairs"), 4096) {
         return false;
     }
     return delete_old(plan, "export.json") && delete_old(plan, "merged.profdata")

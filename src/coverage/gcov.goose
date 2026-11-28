@@ -1,4 +1,4 @@
-// GNU gcov provider: bounded profile placement, scan, cleanup, and GNU gcov detection.
+// GNU gcov provider: bounded profile placement, scan, cleanup, pairing cleanup, and detection.
 namespace coverage;
 
 import os;
@@ -250,6 +250,43 @@ fn gcov_clean(root: const u8[:]) -> bool {
         if !delete_file(path) {
             return false;
         }
+    }
+    return true;
+}
+
+fn gcov_pairs_clean(directory: const u8[:], limit: i64) -> bool {
+    if directory.len == 0 || directory.len > 4096 {
+        return false;
+    }
+    if !is_dir(directory) {
+        return true;
+    }
+    var listing: u8[>..] = [];
+    if !list_dir(directory, listing) {
+        return false;
+    }
+    var removed: i64 = 0;
+    var start = 0;
+    for index in 0..listing.len + 1 {
+        if index < listing.len && listing[index] != '\n' {
+            continue;
+        }
+        let name = listing[start..index];
+        start = index + 1;
+        if name.len == 0 {
+            continue;
+        }
+        let path = str(directory, "/", name);
+        if is_dir(path[..]) {
+            continue;
+        }
+        if removed >= limit {
+            return false;
+        }
+        if !delete_file(path[..]) {
+            return false;
+        }
+        removed += 1;
     }
     return true;
 }

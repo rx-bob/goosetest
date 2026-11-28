@@ -55,6 +55,14 @@ def assert_under(paths, directory, message)
   FixtureSupport.assert(outside.empty?, message, outside)
 end
 
+def assert_no_exports(directory, message)
+  return unless directory.directory?
+
+  names = directory.children.map { |path| path.basename.to_s }
+  leftovers = names.select { |name| name.end_with?('.json') || name.end_with?('.gz') }
+  FixtureSupport.assert(leftovers.empty?, message, leftovers)
+end
+
 def assert_pairs(directory, gcda_count)
   FixtureSupport.assert(directory.directory?, 'gcov pairing directory is missing')
   names = directory.children.map { |path| path.basename.to_s }.sort
@@ -223,6 +231,20 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert_equal(debug_gcda, profile_gcda(project) - optimized_gcda,
                               'optimized run disturbed the debug .gcda set')
   assert_pairs(target_root / 'optimized/gcov-pairs', optimized_gcda.length)
+  # gcc -O2 inlines or eliminates the fixture functions, so the optimized gcov export may drop
+  # src/sample.goose entirely; when it survives, only the reachable function may be reported.
+  optimized_paths = optimized_report['files'].map { |entry| entry['path'] }
+  FixtureSupport.assert(optimized_paths.none? { |path| path.start_with?('/') },
+                        'system header entered the optimized report', optimized_paths)
+  FixtureSupport.assert_equal('', optimized_target['error'], 'optimized target error')
+  if optimized_paths.include?('src/sample.goose')
+    optimized_sample = optimized_report['files'].find do |entry|
+      entry['path'] == 'src/sample.goose'
+    end
+    optimized_names = optimized_sample['functions'].map { |entry| entry['qualified_name'] }
+    FixtureSupport.assert(!optimized_names.include?('sample::uncalled'),
+                          'optimized run reported an eliminated function', optimized_names)
+  end
 
   # A gcc-named wrapper without a sibling gcov exercises PATH discovery and records
   # whether the compiler child ever saw GCOV_PREFIX.
@@ -255,6 +277,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                                           chdir: root, env: wrapped, timeout: 300)
   FixtureSupport.assert_equal(0, non_strict.status,
                               "wrapped compiler non-strict status #{[non_strict.stdout, non_strict.stderr].inspect}")
+  assert_no_exports(debug_pairs, 'compiler switch left a stale gcov export')
   if non_gnu_gcov
     FixtureSupport.assert_includes(non_strict.stderr, 'gcov is not GNU gcov'.b,
                                    'non-GNU gcov warning')
@@ -300,6 +323,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
                                  'old gcov format warning')
   FixtureSupport.assert_equal(1, old_format.stderr.scan('WARNING: coverage default:'.b).length,
                               'old gcov format warned more than once')
+  assert_no_exports(debug_pairs, 'old gcov export left JSON behind')
   failed_report = FixtureSupport.json_load(project / 'coverage/goose.json')
   FixtureSupport.assert_equal(true, failed_report['incomplete'],
                               'old gcov report completeness')
@@ -315,6 +339,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
     chdir: root, env: bad_env, timeout: 300
   )
   FixtureSupport.assert_equal(2, strict_old.status, 'old gcov strict status')
+  assert_no_exports(debug_pairs, 'strict old gcov export left JSON behind')
 
   cancel_bin = root / 'cancel-bin'
   cancel_bin.mkdir
@@ -335,6 +360,7 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert_includes(cancelled.stderr,
                                  'coverage probe for target default was cancelled'.b,
                                  'gcov probe cancellation message')
+  assert_no_exports(debug_pairs, 'cancelled gcov probe left JSON behind')
 end
 
 puts 'gcov pairing, JSON export, mapped hits, and accuracy verification passed'

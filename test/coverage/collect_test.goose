@@ -181,7 +181,7 @@ fn gcov_plan(collector: coverage::Collector&, project: const u8[:]) -> coverage:
         backend: coverage::Backend.Gcov,
     };
     coverage::fill_paths(collector, plan, "tests");
-    plan.compiler.append("/opt/homebrew/bin/gcc-16");
+    plan.compiler.append("/toolchain/bin/gcc-16");
     coverage::make_coverage_dirs(collector, plan);
     filesystem_support::directory(project, "goosetest_generated/coverage/default/debug/profiles");
     return plan;
@@ -202,7 +202,7 @@ fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
             backend: coverage::Backend.Gcov,
         };
         coverage::fill_paths(collector, absent, "tests");
-        absent.compiler.append("/opt/homebrew/bin/gcc-16");
+        absent.compiler.append("/toolchain/bin/gcc-16");
         assert(!coverage::collect(collector, absent, "", 0, limits));
         assert(coverage::span_text(collector, collector.targets[0].error)
             == "gcov profile directory is missing");
@@ -219,7 +219,7 @@ fn test_gcov_collection_is_reported(outer: goosetest::Test&) {
         assert(coverage::span_text(collector, collector.targets[2].error)
             == "generated C file is missing");
         assert(coverage::span_text(collector, collector.targets[2].compiler)
-            == "/opt/homebrew/bin/gcc-16");
+            == "/toolchain/bin/gcc-16");
         assert(collector.targets[2].backend == coverage::Backend.Gcov);
         assert(collector.targets[2].status == coverage::TargetStatus.Failed);
         assert(collector.failure);

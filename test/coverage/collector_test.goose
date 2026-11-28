@@ -224,6 +224,10 @@ fn test_clean_target(outer: goosetest::Test&) {
     filesystem_support::write(project, str(root, "/toolchain.txt"), "stale");
     filesystem_support::write(project, str(root, "/compiler-version.txt"), "stale");
     filesystem_support::write(project, str(root, "/unrelated.txt"), "keep");
+    filesystem_support::directory(project, str(root, "/gcov-pairs"));
+    filesystem_support::write(project, str(root, "/gcov-pairs/0.gcda"), "stale");
+    filesystem_support::write(project, str(root, "/gcov-pairs/0.gcno"), "stale");
+    filesystem_support::write(project, str(root, "/gcov-pairs/1.json"), "stale");
     with_collector(project[..], "debug") {
         collector =>
         var plan = prepared_plan(collector, "default");
@@ -236,6 +240,9 @@ fn test_clean_target(outer: goosetest::Test&) {
         assert(!file_exists(str(project, "/", root, "/compile.log")));
         assert(!file_exists(str(project, "/", root, "/toolchain.txt")));
         assert(!file_exists(str(project, "/", root, "/compiler-version.txt")));
+        assert(!file_exists(str(project, "/", root, "/gcov-pairs/0.gcda")));
+        assert(!file_exists(str(project, "/", root, "/gcov-pairs/0.gcno")));
+        assert(!file_exists(str(project, "/", root, "/gcov-pairs/1.json")));
         assert(file_exists(str(project, "/", root, "/profiles/keep.txt")));
         assert(file_exists(str(project, "/", root, "/unrelated.txt")));
     }
@@ -279,13 +286,13 @@ fn test_gcov_test_environment(outer: goosetest::Test&) {
             backend: coverage::Backend.Gcov,
         };
         coverage::fill_paths(collector, plan, "tests");
-        plan.compiler.append("/opt/homebrew/bin/gcc-16");
+        plan.compiler.append("/toolchain/bin/gcc-16");
         var entries: const u8[:][>..] = [];
         var storage: u8[>..] = [];
         assert(coverage::build_environment(plan, entries, storage));
         assert(entries.len == 5);
         assert(entries[1] == "GOOSETEST_COVERAGE_PROVIDER=gcov");
-        assert(entries[2] == "GOOSETEST_COVERAGE_REAL_CC=/opt/homebrew/bin/gcc-16");
+        assert(entries[2] == "GOOSETEST_COVERAGE_REAL_CC=/toolchain/bin/gcc-16");
         var test_entries: const u8[:][>..] = [];
         var test_storage: u8[>..] = [];
         assert(coverage::test_environment(plan, test_entries, test_storage));

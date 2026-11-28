@@ -36,7 +36,7 @@ fn gcov_plan(collector: coverage::Collector&, target: const u8[:]) -> coverage::
         backend: coverage::Backend.Gcov,
     };
     coverage::fill_paths(collector, plan, "tests");
-    plan.compiler.append("/opt/homebrew/bin/gcc-16");
+    plan.compiler.append("/toolchain/bin/gcc-16");
     return plan;
 }
 
@@ -241,13 +241,13 @@ fn test_accuracy_label(outer: goosetest::Test&) {
     with_collector("p", "optimized") {
         collector =>
         coverage::add_failure(collector, "default", coverage::TargetStatus.Failed,
-            "gcov export failed", "/opt/homebrew/bin/gcc-16", coverage::Backend.Gcov);
+            "gcov export failed", "/toolchain/bin/gcc-16", coverage::Backend.Gcov);
         assert(collector.targets[0].accuracy == coverage::Accuracy.Approximate);
     }
     with_collector("p", "debug") {
         collector =>
         coverage::add_failure(collector, "default", coverage::TargetStatus.Failed,
-            "gcov export failed", "/opt/homebrew/bin/gcc-16", coverage::Backend.Gcov);
+            "gcov export failed", "/toolchain/bin/gcc-16", coverage::Backend.Gcov);
         assert(collector.targets[0].accuracy == coverage::Accuracy.Exact);
     }
 }
@@ -359,4 +359,77 @@ fn test_gcov_resolver_branches(outer: goosetest::Test&) {
     assert(!coverage::gcov_resolve_in(str(cancel_bin, "/gcc-16")[..], bin[..], ".", root[..],
         limits, cancelled));
     assert(cancelled.status == coverage::GcovStatus.Cancelled);
+}
+
+fn parse_fixture(root: const u8[:], text: const u8[:]) -> u8[>..] {
+    let path = str(root, "/document.json");
+    assert(write_file(path, str(text)));
+    return path;
+}
+
+fn test_parse_function_records(outer: goosetest::Test&) {
+    let root = selfhost_support::scratch(outer);
+    let path = parse_fixture(root[..], str(
+        "{\"format_version\": \"2\", \"files\": [{\"file\": \"tests.c\", ",
+        "\"functions\": [{\"name\": \"called_g6\", \"execution_count\": 6}, ",
+        "{\"name\": \"uncalled_g1\", \"execution_count\": 0}]}]}"));
+    var spans: coverage::GcovSymbolSpan[>..] = [];
+    var names: u8[>..] = [];
+    var symbols: coverage::SymbolCount[>..] = [];
+    var buffers = coverage::GcovParseBuffers {
+        spans: spans,
+        names: names,
+        symbols: symbols
+    };
+    let parsed = coverage::parse_gcov(path[..], "tests.c"[..], buffers);
+    assert(parsed.error == coverage::GcovParseError.None);
+    assert(parsed.symbols.len == 2);
+    assert(parsed.symbols[0].name == "called_g6");
+    assert(parsed.symbols[0].hits == 6);
+    assert(parsed.symbols[1].name == "uncalled_g1");
+    assert(parsed.symbols[1].hits == 0);
+}
+
+fn test_old_format(outer: goosetest::Test&) {
+    let root = selfhost_support::scratch(outer);
+    let path = parse_fixture(root[..], str(
+        "{\"format_version\": \"1\", \"files\": [{\"file\": \"tests.c\", ",
+        "\"functions\": [{\"name\": \"called_g6\", \"execution_count\": 6}]}]}"));
+    var spans: coverage::GcovSymbolSpan[>..] = [];
+    var names: u8[>..] = [];
+    var symbols: coverage::SymbolCount[>..] = [];
+    var buffers = coverage::GcovParseBuffers {
+        spans: spans,
+        names: names,
+        symbols: symbols
+    };
+    let parsed = coverage::parse_gcov(path[..], "tests.c"[..], buffers);
+    assert(parsed.error == coverage::GcovParseError.Format);
+    assert(parsed.symbols.len == 0);
+    assert(coverage::gcov_parse_text(parsed.error) == "gcov JSON format is unsupported");
+}
+
+fn test_malformed_json(outer: goosetest::Test&) {
+    let root = selfhost_support::scratch(outer);
+    let truncated = parse_fixture(root[..], str(
+        "{\"format_version\": \"2\", \"files\": [{\"file\": \"tests.c\", \"functions\": ["));
+    var spans: coverage::GcovSymbolSpan[>..] = [];
+    var names: u8[>..] = [];
+    var symbols: coverage::SymbolCount[>..] = [];
+    var buffers = coverage::GcovParseBuffers {
+        spans: spans,
+        names: names,
+        symbols: symbols
+    };
+    let broken = coverage::parse_gcov(truncated[..], "tests.c"[..], buffers);
+    assert(broken.error == coverage::GcovParseError.Malformed);
+    assert(broken.symbols.len == 0);
+    assert(coverage::gcov_parse_text(broken.error) == "gcov JSON export is malformed");
+
+    let unsupported = parse_fixture(root[..], str(
+        "{\"files\": [{\"file\": \"tests.c\", ",
+        "\"functions\": [{\"name\": \"called_g6\", \"execution_count\": 6}]}]}"));
+    let absent = coverage::parse_gcov(unsupported[..], "tests.c"[..], buffers);
+    assert(absent.error == coverage::GcovParseError.Format);
+    assert(absent.symbols.len == 0);
 }

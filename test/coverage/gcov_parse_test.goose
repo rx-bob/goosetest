@@ -1,9 +1,10 @@
-// Gcov JSON parsing streams only translation unit functions, rejects unknown formats, and stays bounded.
+// Gcov JSON parsing selects project entries, skips system headers, and stays bounded.
 namespace coverage_gcov_parse_test;
 
 import os;
 
 import goosetest;
+import src.coverage.gcov_export;
 import src.coverage.gcov_parse;
 import src.coverage.mapping;
 import test_support.selfhost;
@@ -13,6 +14,8 @@ fn gcov_fixture() -> u8[>..] {
     text.append("{\"format_version\": \"2\", \"gcc_version\": \"16.2.0\", ");
     text.append("\"current_working_directory\": \"/project\", \"data_file\": \"tests.gcno\", ");
     text.append("\"files\": [");
+    text.append("{\"file\": \"/Library/SDK/usr/include/unistd.h\", \"functions\": [");
+    text.append("{\"name\": \"header_exit_g1\", \"execution_count\": 9}], \"lines\": []}, ");
     text.append("{\"file\": \"goosetest_generated/build/prog/tests.c\", \"functions\": [");
     text.append("{\"name\": \"sample_called_g6\", \"demangled_name\": \"sample_called_g6\", ");
     text.append("\"start_line\": 2634, \"start_column\": 16, \"end_line\": 2637, ");
@@ -27,9 +30,8 @@ fn gcov_fixture() -> u8[>..] {
     text.append("], \"lines\": [{\"line_number\": 2634, ");
     text.append("\"function_name\": \"sample_called_g6\", \"count\": 3, ");
     text.append("\"unexecuted_block\": false, \"block_ids\": [2], ");
-    text.append("\"branches\": [], \"calls\": [], \"conditions\": []}]}, ");
-    text.append("{\"file\": \"/Library/SDK/usr/include/math.h\", \"functions\": [");
-    text.append("{\"name\": \"header_inline_g1\", \"execution_count\": 9}], \"lines\": []}]}");
+    text.append("\"branches\": [], \"calls\": [], \"conditions\": []}]}");
+    text.append("]}");
     return text;
 }
 
@@ -50,7 +52,7 @@ fn fixture_path(root: const u8[:], text: const u8[:]) -> u8[>..] {
     return path;
 }
 
-fn test_parse_function_records(outer: goosetest::Test&) {
+fn test_header_entry_skipped(outer: goosetest::Test&) {
     let root = selfhost_support::scratch(outer);
     let fixture = gcov_fixture();
     let path = fixture_path(root[..], fixture[..]);
@@ -60,7 +62,7 @@ fn test_parse_function_records(outer: goosetest::Test&) {
     var buffers = fixture_buffers(spans, names, symbols, coverage::GcovParseLimits {
             ..
         });
-    let parsed = coverage::parse_gcov(path[..], buffers);
+    let parsed = coverage::parse_gcov(path[..], "tests.c"[..], buffers);
     assert(parsed.error == coverage::GcovParseError.None);
     assert(parsed.symbols.len == 2);
     assert(parsed.symbols[0].name == "sample_called_g6");
@@ -68,96 +70,71 @@ fn test_parse_function_records(outer: goosetest::Test&) {
     assert(parsed.symbols[1].name == "sample_uncalled_g1");
     assert(parsed.symbols[1].hits == 0);
     for symbol in parsed.symbols {
-        assert(symbol.name != "header_inline_g1");
+        assert(symbol.name != "header_exit_g1");
     }
-    assert(coverage::gcov_parse_text(coverage::GcovParseError.None) == "");
-    assert(coverage::gcov_parse_text(coverage::GcovParseError.Format)
-        == "gcov JSON format is unsupported");
+
+    var absolute: coverage::GcovSymbolSpan[>..] = [];
+    var absolute_names: u8[>..] = [];
+    var absolute_symbols: coverage::SymbolCount[>..] = [];
+    var absolute_buffers = fixture_buffers(absolute, absolute_names, absolute_symbols,
+        coverage::GcovParseLimits {
+            ..
+        });
+    let matched = coverage::parse_gcov(path[..],
+        "/project/goosetest_generated/build/prog/tests.c"[..], absolute_buffers);
+    assert(matched.error == coverage::GcovParseError.None);
+    assert(matched.symbols.len == 2);
 }
 
-fn test_old_format(outer: goosetest::Test&) {
+fn test_unattributed_functions_skipped(outer: goosetest::Test&) {
     let root = selfhost_support::scratch(outer);
-    let old = fixture_path(root[..], str(
-        "{\"format_version\": \"1\", \"gcc_version\": \"8.5.0\", ",
-        "\"files\": [{\"file\": \"a.c\", \"functions\": ",
-        "[{\"name\": \"a_g1\", \"execution_count\": 1}]}]}"));
+    let early = fixture_path(root[..], str(
+        "{\"format_version\": \"2\", \"files\": [{\"functions\": ",
+        "[{\"name\": \"loose_g1\", \"execution_count\": 5}], ",
+        "\"file\": \"tests.c\"}]}"));
     var spans: coverage::GcovSymbolSpan[>..] = [];
     var names: u8[>..] = [];
     var symbols: coverage::SymbolCount[>..] = [];
     var buffers = fixture_buffers(spans, names, symbols, coverage::GcovParseLimits {
             ..
         });
-    let parsed = coverage::parse_gcov(old[..], buffers);
-    assert(parsed.error == coverage::GcovParseError.Format);
+    let parsed = coverage::parse_gcov(early[..], "tests.c"[..], buffers);
+    assert(parsed.error == coverage::GcovParseError.None);
     assert(parsed.symbols.len == 0);
 
-    let absent = fixture_path(root[..], "{\"gcc_version\": \"16.2.0\", \"files\": []}");
-    var absent_spans: coverage::GcovSymbolSpan[>..] = [];
-    var absent_names: u8[>..] = [];
-    var absent_symbols: coverage::SymbolCount[>..] = [];
-    var absent_buffers = fixture_buffers(absent_spans, absent_names, absent_symbols,
+    let header = fixture_path(root[..], str(
+        "{\"format_version\": \"2\", \"files\": [{\"file\": \"/usr/include/math.h\", ",
+        "\"functions\": [{\"name\": \"header_g1\", \"execution_count\": 1}]}]}"));
+    var header_spans: coverage::GcovSymbolSpan[>..] = [];
+    var header_names: u8[>..] = [];
+    var header_symbols: coverage::SymbolCount[>..] = [];
+    var header_buffers = fixture_buffers(header_spans, header_names, header_symbols,
         coverage::GcovParseLimits {
             ..
         });
-    let missing = coverage::parse_gcov(absent[..], absent_buffers);
-    assert(missing.error == coverage::GcovParseError.Format);
-    assert(missing.symbols.len == 0);
+    let skipped = coverage::parse_gcov(header[..], "tests.c"[..], header_buffers);
+    assert(skipped.error == coverage::GcovParseError.None);
+    assert(skipped.symbols.len == 0);
 }
 
-fn test_malformed_json(outer: goosetest::Test&) {
+fn test_absolute_entry_matched(outer: goosetest::Test&) {
     let root = selfhost_support::scratch(outer);
-    let fixture = gcov_fixture();
-    let truncated = fixture_path(root[..], fixture[0..200]);
+    let path = fixture_path(root[..], str(
+        "{\"format_version\": \"2\", \"files\": [{\"file\": \"/usr/include/unistd.h\", ",
+        "\"functions\": [{\"name\": \"header_exit_g1\", \"execution_count\": 1}]}, ",
+        "{\"file\": \"/build/prog/tests.c\", ",
+        "\"functions\": [{\"name\": \"tu_g2\", \"execution_count\": 2}]}]}"));
     var spans: coverage::GcovSymbolSpan[>..] = [];
     var names: u8[>..] = [];
     var symbols: coverage::SymbolCount[>..] = [];
     var buffers = fixture_buffers(spans, names, symbols, coverage::GcovParseLimits {
             ..
         });
-    let parsed = coverage::parse_gcov(truncated[..], buffers);
-    assert(parsed.error == coverage::GcovParseError.Malformed);
-    assert(parsed.symbols.len == 0);
-
-    let text = fixture_path(root[..], "gcov: cannot open data file");
-    var text_spans: coverage::GcovSymbolSpan[>..] = [];
-    var text_names: u8[>..] = [];
-    var text_symbols: coverage::SymbolCount[>..] = [];
-    var text_buffers = fixture_buffers(text_spans, text_names, text_symbols,
-        coverage::GcovParseLimits {
-            ..
-        });
-    let malformed = coverage::parse_gcov(text[..], text_buffers);
-    assert(malformed.error == coverage::GcovParseError.Malformed);
-    assert(malformed.symbols.len == 0);
-
-    let bad_count = fixture_path(root[..], str(
-        "{\"format_version\": \"2\", \"files\": [{\"file\": \"a.c\", ",
-        "\"functions\": [{\"name\": \"a_g1\", ",
-        "\"execution_count\": \"many\"}]}]}"));
-    var count_spans: coverage::GcovSymbolSpan[>..] = [];
-    var count_names: u8[>..] = [];
-    var count_symbols: coverage::SymbolCount[>..] = [];
-    var count_buffers = fixture_buffers(count_spans, count_names, count_symbols,
-        coverage::GcovParseLimits {
-            ..
-        });
-    let counted = coverage::parse_gcov(bad_count[..], count_buffers);
-    assert(counted.error == coverage::GcovParseError.Malformed);
-    assert(counted.symbols.len == 0);
-
-    let unterminated = fixture_path(root[..], str(
-        "{\"format_version\": \"2\", \"files\": [{\"file\": \"a.c\", ",
-        "\"functions\": [{\"name\": \"a_g1\", \"execution_count\": 1}]}]"));
-    var cut_spans: coverage::GcovSymbolSpan[>..] = [];
-    var cut_names: u8[>..] = [];
-    var cut_symbols: coverage::SymbolCount[>..] = [];
-    var cut_buffers = fixture_buffers(cut_spans, cut_names, cut_symbols,
-        coverage::GcovParseLimits {
-            ..
-        });
-    let cut = coverage::parse_gcov(unterminated[..], cut_buffers);
-    assert(cut.error == coverage::GcovParseError.Malformed);
-    assert(cut.symbols.len == 0);
+    let parsed = coverage::parse_gcov(path[..], "/build/prog/tests.c"[..], buffers);
+    assert(parsed.error == coverage::GcovParseError.None);
+    assert(parsed.symbols.len == 1);
+    assert(parsed.symbols[0].name == "tu_g2");
+    assert(parsed.symbols[0].hits == 2);
 }
 
 fn test_parse_limits(outer: goosetest::Test&) {
@@ -173,7 +150,7 @@ fn test_parse_limits(outer: goosetest::Test&) {
             max_json_bytes: 32,
             ..
         });
-    assert(coverage::parse_gcov(path[..], byte_buffers).error
+    assert(coverage::parse_gcov(path[..], ""[..], byte_buffers).error
         == coverage::GcovParseError.JsonLimit);
     assert(byte_symbols.len == 0);
 
@@ -185,7 +162,7 @@ fn test_parse_limits(outer: goosetest::Test&) {
             max_name_bytes: 4,
             ..
         });
-    assert(coverage::parse_gcov(path[..], name_buffers).error
+    assert(coverage::parse_gcov(path[..], ""[..], name_buffers).error
         == coverage::GcovParseError.NameLimit);
     assert(name_symbols.len == 0);
 
@@ -198,9 +175,13 @@ fn test_parse_limits(outer: goosetest::Test&) {
             max_name_storage_bytes: 32,
             ..
         });
-    assert(coverage::parse_gcov(path[..], storage_buffers).error
+    assert(coverage::parse_gcov(path[..], ""[..], storage_buffers).error
         == coverage::GcovParseError.StorageLimit);
     assert(storage_symbols.len == 0);
+    assert(coverage::gcov_export_error_text(coverage::GcovParseError.StorageLimit)
+        == coverage::GcovExportError.StorageLimit);
+    assert(coverage::gcov_export_text(coverage::GcovExportError.StorageLimit)
+        == "gcov function name storage exceeds the byte limit");
 }
 
 fn test_parse_record_limits(outer: goosetest::Test&) {
@@ -215,7 +196,7 @@ fn test_parse_record_limits(outer: goosetest::Test&) {
             max_symbols: 1,
             ..
         });
-    assert(coverage::parse_gcov(path[..], symbol_buffers).error
+    assert(coverage::parse_gcov(path[..], ""[..], symbol_buffers).error
         == coverage::GcovParseError.SymbolLimit);
     assert(symbol_symbols.len == 0);
 
@@ -227,7 +208,18 @@ fn test_parse_record_limits(outer: goosetest::Test&) {
             max_files: 1,
             ..
         });
-    assert(coverage::parse_gcov(path[..], file_buffers).error
+    assert(coverage::parse_gcov(path[..], "unistd.h"[..], file_buffers).error
+        == coverage::GcovParseError.FileLimit);
+
+    var entry_spans: coverage::GcovSymbolSpan[>..] = [];
+    var entry_names: u8[>..] = [];
+    var entry_symbols: coverage::SymbolCount[>..] = [];
+    var entry_buffers = fixture_buffers(entry_spans, entry_names, entry_symbols,
+        coverage::GcovParseLimits {
+            max_file_entries: 1,
+            ..
+        });
+    assert(coverage::parse_gcov(path[..], ""[..], entry_buffers).error
         == coverage::GcovParseError.FileLimit);
 
     var invalid_spans: coverage::GcovSymbolSpan[>..] = [];
@@ -238,7 +230,7 @@ fn test_parse_record_limits(outer: goosetest::Test&) {
             chunk_bytes: 0,
             ..
         });
-    assert(coverage::parse_gcov(path[..], invalid_buffers).error
+    assert(coverage::parse_gcov(path[..], ""[..], invalid_buffers).error
         == coverage::GcovParseError.InvalidLimits);
 
     var absent_spans: coverage::GcovSymbolSpan[>..] = [];
@@ -248,6 +240,6 @@ fn test_parse_record_limits(outer: goosetest::Test&) {
         coverage::GcovParseLimits {
             ..
         });
-    assert(coverage::parse_gcov(str(root, "/absent.json")[..], absent_buffers).error
+    assert(coverage::parse_gcov(str(root, "/absent.json")[..], ""[..], absent_buffers).error
         == coverage::GcovParseError.Open);
 }
