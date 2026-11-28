@@ -129,9 +129,19 @@ fn test_non_strict_status(outer: goosetest::Test&) {
         let passing = coverage::finish_report(collector, 0);
         assert(passing.status == 0);
         assert(passing.written);
+    }
+    with_collector(project[..], "coverage/assertion.json", false, true) {
+        collector =>
+        coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
+            "provider failed", "", coverage::Backend.Unknown);
         let failing = coverage::finish_report(collector, 1);
         assert(failing.status == 1);
         assert(failing.written);
+    }
+    with_collector(project[..], "coverage/goose.json", false, true) {
+        collector =>
+        coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
+            "provider failed", "", coverage::Backend.Unknown);
         let incomplete_run = coverage::finish_report(collector, 2);
         assert(incomplete_run.status == 2);
         assert(incomplete_run.written);
@@ -151,9 +161,19 @@ fn test_strict_status(outer: goosetest::Test&) {
         let completion = coverage::finish_report(collector, 0);
         assert(completion.status == 2);
         assert(completion.written);
+    }
+    with_collector(project[..], "coverage/assertion-strict.json", true, true) {
+        collector =>
+        coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
+            "provider failed", "", coverage::Backend.Unknown);
         // Strict also gates a passing test run that produced a coverage error.
         let failing_tests = coverage::finish(collector, 1);
         assert(failing_tests.status == 2);
+    }
+    with_collector(project[..], "coverage/cancelled-strict.json", true, true) {
+        collector =>
+        coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
+            "provider failed", "", coverage::Backend.Unknown);
         // A genuine cancellation keeps 128+signal even under strict.
         let cancelled = coverage::finish(collector, 130);
         assert(cancelled.status == 130);
@@ -166,6 +186,11 @@ fn test_strict_status(outer: goosetest::Test&) {
         // Without strict the test status wins, including an assertion failure.
         let passing = coverage::finish(collector, 0);
         assert(passing.status == 0);
+    }
+    with_collector(project[..], "coverage/non-strict-assertion.json", false, true) {
+        collector =>
+        coverage::add_failure(collector, "default", coverage::TargetStatus.Incomplete,
+            "provider failed", "", coverage::Backend.Unknown);
         let failing = coverage::finish(collector, 1);
         assert(failing.status == 1);
     }

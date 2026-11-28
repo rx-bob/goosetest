@@ -8,7 +8,7 @@ import src.coverage.collector;
 import src.coverage.json;
 import src.coverage.merge;
 import src.coverage.model;
-import src.platform.coverage_io;
+import src.coverage.performance;
 
 fn materialize_results(collector: Collector&, results: ProviderResult[>..]&,
     hits: FunctionHit[>..]&, files: const u8[:][>..]&) {
@@ -106,6 +106,10 @@ fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false)
     if !collector.config.enabled {
         return completion;
     }
+    if collector.published {
+        // The report is published at most once per run, after the target loop.
+        return completion;
+    }
     var results: ProviderResult[>..] = [];
     var hits: FunctionHit[>..] = [];
     var files: const u8[:][>..] = [];
@@ -157,7 +161,7 @@ fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false)
     let rendered = render(report, bytes);
     var written = false;
     if rendered == Error.None {
-        written = coverage_io::write(collector.config.project, collector.config.output, bytes[..]) == 0;
+        written = publish_report(collector, bytes[..]);
     }
     let failed = collector.failure || no_data || buffers.error != Error.None
         || rendered != Error.None || !written;

@@ -423,6 +423,104 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal(2, strict_no_data.status, 'strict no-data status')
   FixtureSupport.assert_equal(true, FixtureSupport.json_load(no_data_path)['incomplete'],
                               'strict no-data report complete')
+
+  # Structural cost guarantees: a compiler shim counts builds, each target prints an
+  # execution marker, and provider shims fail loudly if the disabled path invokes one.
+  build_log = root / 'build-calls.log'
+  provider_log = root / 'provider-calls.log'
+  compiler_shim = root / 'counting-goose'
+  compiler_shim.write_text(<<~'RUBY')
+    #!/usr/bin/env ruby
+    File.open(ENV.fetch('GT_BUILD_LOG'), 'a') do |file|
+      file.puts(ARGV.join(' ') + ' env=' + ENV['GOOSETEST_COVERAGE_CC'].to_s)
+    end
+    exec ENV.fetch('GT_REAL_GOOSE'), *ARGV
+  RUBY
+  compiler_shim.chmod(0o755)
+  provider_bin = root / 'provider-shims'
+  provider_bin.mkpath
+  %w[llvm-profdata llvm-cov gcov].each do |name|
+    shim = provider_bin / name
+    shim.write_text(<<~RUBY)
+      #!/usr/bin/env ruby
+      File.open(#{provider_log.to_s.inspect}, 'a') { |file| file.puts(#{name.inspect} + ' ' + ARGV.join(' ')) }
+      exit 2
+    RUBY
+    shim.chmod(0o755)
+  end
+  counting = materialize.call('counting-project')
+  %w[core extra].each do |target|
+    (counting / "test/#{target}/#{target}_test.goose").write_text(<<~GOOSE)
+      namespace #{target}_only_test;
+
+      import goosetest;
+      import os;
+      import src.shared;
+
+      fn test_shared(t: goosetest::Test&) {
+          t.assert_true(!file_exists("coverage/goose.json"));
+          print("EXEC_MARK");
+          t.assert_eq(7, shared::used());
+      }
+    GOOSE
+  end
+  counting_env = coverage_env.merge('GT_BUILD_LOG' => build_log.to_s,
+                                    'GT_REAL_GOOSE' => goose.to_s)
+  counted = FixtureSupport.run_capture(
+    [cli, 'test', '--project', counting, '--compiler', compiler_shim.to_s],
+    chdir: root, env: counting_env, timeout: 600
+  )
+  FixtureSupport.assert(counted.status.zero?, 'counting coverage run failed',
+                        [counted.stdout, counted.stderr])
+  builds = File.readlines(build_log).select { |line| line.start_with?('build ') }
+  FixtureSupport.assert_equal(2, builds.length, 'coverage built more than once per target')
+  builds.each do |line|
+    FixtureSupport.assert_includes(line, '--cc', 'coverage build omitted --cc')
+    FixtureSupport.assert(line.end_with?(" env=1\n"), "coverage build missed the wrapper env: #{line}")
+  end
+  FixtureSupport.assert_equal(2, counted.stdout.scan('EXEC_MARK').length,
+                              'coverage executed a target more than once')
+  counted_report = FixtureSupport.json_load(counting / 'coverage/goose.json')
+  FixtureSupport.assert_equal(%w[core extra],
+                              counted_report['targets'].map { |entry| entry['name'] },
+                              'counting report targets')
+  FixtureSupport.assert_equal(%w[complete complete],
+                              counted_report['targets'].map { |entry| entry['status'] },
+                              'counting report target statuses')
+  FixtureSupport.assert_equal(6, counted_report['summary']['functions'],
+                              'counting report denominator')
+  FixtureSupport.assert((counting / 'goosetest_generated/cache/core/debug-coverage').directory?,
+                        'coverage cache partition missing')
+  FixtureSupport.assert(!(counting / 'goosetest_generated/cache/core/debug').exist?,
+                        'coverage reused the plain cache partition')
+
+  plain = materialize.call('plain-project')
+  plain_log = root / 'plain-build.log'
+  plain_env = coverage_env.merge(
+    'GT_BUILD_LOG' => plain_log.to_s, 'GT_REAL_GOOSE' => goose.to_s,
+    'PATH' => "#{provider_bin}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}"
+  )
+  plain_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', plain, '--compiler', compiler_shim.to_s, '--no-coverage'],
+    chdir: root, env: plain_env, timeout: 600
+  )
+  FixtureSupport.assert(plain_run.status.zero?, 'plain counting run failed',
+                        [plain_run.stdout, plain_run.stderr])
+  plain_builds = File.readlines(plain_log).select { |line| line.start_with?('build ') }
+  FixtureSupport.assert_equal(2, plain_builds.length, '--no-coverage built more than once per target')
+  plain_builds.each do |line|
+    FixtureSupport.assert(!line.include?('--cc'), "--no-coverage passed --cc: #{line}")
+    FixtureSupport.assert(line.end_with?(" env=\n"), "--no-coverage set the wrapper env: #{line}")
+  end
+  FixtureSupport.assert(!provider_log.exist? || File.zero?(provider_log),
+                        '--no-coverage invoked a provider tool')
+  FixtureSupport.assert(!(plain / 'goosetest_generated/coverage').exist?,
+                        '--no-coverage wrote coverage artifacts')
+  FixtureSupport.assert(!(plain / 'coverage').exist?, '--no-coverage wrote a report')
+  FixtureSupport.assert((plain / 'goosetest_generated/cache/core/debug').directory?,
+                        '--no-coverage cache partition missing')
+  FixtureSupport.assert(!(plain / 'goosetest_generated/cache/core/debug-coverage').exist?,
+                        '--no-coverage used the instrumented cache partition')
 end
 
 puts 'compiler wrapper, flush shim, and default coverage verification passed'

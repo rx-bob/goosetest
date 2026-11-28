@@ -82,6 +82,7 @@ struct Collector {
     },
     failure: bool = false,
     selection_warned: bool = false,
+    published: bool = false,
 }
 struct TargetPlan {
     ready: bool = false,

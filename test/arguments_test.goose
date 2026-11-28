@@ -166,6 +166,7 @@ fn test_coverage_defaults(outer: goosetest::Test&) {
     outer.assert_contains("--no-coverage", arguments::help_text());
     outer.assert_contains("--coverage-strict", arguments::help_text());
     outer.assert_contains("coverage/goose.json", arguments::help_text());
+    outer.assert_contains("cache partition", arguments::help_text());
 }
 
 fn test_coverage_output(outer: goosetest::Test&) {

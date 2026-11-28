@@ -422,6 +422,7 @@ Timeouts accept integers 1 through 86400; termination grace is 1 second.
 --no-coverage                  Test only: disable coverage collection and report writing.
 --coverage-strict              Test only: coverage failure exits 2; default warns and preserves status.
 Coverage is on by default for test; failures warn unless --coverage-strict.
+Coverage builds use a separate compiler cache partition; toggling --no-coverage may rebuild.
 Filter text is at most 4096 bytes; an explicit empty filter matches all IDs.
 --help        Show help; other arguments must still be valid. No project is scanned.
 
