@@ -427,7 +427,7 @@ check-mirror  Validate full layout and declarations; report file correspondence.
 --profile debug|optimized      Compiler profile for test; default debug.
 --cache-root PATH              Test workspace cache base; default GOOSETEST_CACHE or user cache.
 --offline                      Test only: do not fetch missing compiler dependencies.
-The cache base may be relative to --project; the per-project key is sha256(realpath(project)).
+The cache base must be absolute; relative and empty values are rejected.
 --compile-timeout-seconds N     Compilation deadline; default 120 seconds.
 --run-timeout-seconds N         Execution deadline; default 120 seconds.
 Timeouts accept integers 1 through 86400; termination grace is 1 second.
