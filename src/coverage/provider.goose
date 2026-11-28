@@ -44,7 +44,6 @@ struct ProbeRun {
     signal: i32 = 0,
 }
 
-// Optimized gcov data is approximate: inlining can merge bodies and under-report.
 fn accuracy_for(backend: Backend, profile: const u8[:]) -> Accuracy {
     if backend == Backend.Gcov && profile == "optimized" {
         return Accuracy.Approximate;
@@ -169,6 +168,14 @@ fn path_has_slash(path: const u8[:]) -> bool {
 }
 
 fn find_tool(name: const u8[:], output: u8[>..]&) -> bool {
+    var path: u8[>..] = [];
+    if !env("PATH", path) {
+        return find_tool_in(name, "", output);
+    }
+    return find_tool_in(name, path[..], output);
+}
+
+fn find_tool_in(name: const u8[:], path: const u8[:], output: u8[>..]&) -> bool {
     if name.len == 0 {
         return false;
     }
@@ -179,8 +186,7 @@ fn find_tool(name: const u8[:], output: u8[>..]&) -> bool {
         output.append(name);
         return true;
     }
-    var path: u8[>..] = [];
-    if !env("PATH", path) || path.len == 0 {
+    if path.len == 0 {
         return false;
     }
     var start = 0;

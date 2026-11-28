@@ -81,6 +81,10 @@ fn gcov_strip_margin() -> i64 {
     return 16;
 }
 
+fn gcov_strip_minimum() -> i64 {
+    return 64;
+}
+
 fn gcov_path_depth(path: const u8[:]) -> i64 {
     var depth: i64 = 0;
     var in_component = false;
@@ -100,12 +104,13 @@ fn gcov_path_depth(path: const u8[:]) -> i64 {
     return depth;
 }
 
-// The deepest object directory is <project>/goosetest_generated/cache/<target>/
-// <profile>/build/runtime/<runtime-key>/<compiler-key>; the margin also covers the
-// extra component a relative object path records. libgcov clamps the strip to each
-// recorded path, so every .gcda lands flat in GCOV_PREFIX.
 fn gcov_strip(object_directory: const u8[:]) -> i64 {
-    return gcov_path_depth(object_directory) + gcov_strip_margin();
+    let derived = gcov_path_depth(object_directory) + gcov_strip_margin();
+    let minimum = gcov_strip_minimum();
+    if derived > minimum {
+        return derived;
+    }
+    return minimum;
 }
 
 fn gcov_test_environment(root: const u8[:], object_directory: const u8[:],
@@ -158,6 +163,9 @@ fn gcov_walk_level(storage: u8[>..]&, level: const u8[:][:], next: const u8[:][>
                 if next.len >= limits.max_dirs {
                     return GcovScanError.DirectoryLimit;
                 }
+                if storage.len + path.len > limits.max_bytes {
+                    return GcovScanError.ByteLimit;
+                }
                 let dir_start = storage.len;
                 storage.append(path[..]);
                 next.push(storage[dir_start..]);
@@ -198,8 +206,6 @@ fn gcov_publish(storage: u8[>..]&, starts: i64[:], lengths: i64[:],
     return GcovScanError.None;
 }
 
-// Results are sorted bytewise and published only after the whole walk succeeds, so
-// a limit error never returns a partial profile set.
 fn gcov_scan_limited(root: const u8[:], storage: u8[>..]&, files: const u8[:][>..]&,
     limits: GcovScanLimits) -> GcovScanError {
     if root.len == 0 || root.len > 4096 || !is_dir(root) {
@@ -290,10 +296,8 @@ fn gcov_matches(tool: const u8[:], project: const u8[:], scratch: const u8[:],
     return true;
 }
 
-// One resolution per run: a gcov sibling of the selected compiler wins, and Apple
-// LLVM's /usr/bin/gcov is rejected because it does not report GNU gcov.
-fn gcov_resolve(compiler: const u8[:], project: const u8[:], scratch: const u8[:],
-    limits: process::Limits, detection: GcovDetection&) -> bool {
+fn gcov_resolve_in(compiler: const u8[:], search_path: const u8[:], project: const u8[:],
+    scratch: const u8[:], limits: process::Limits, detection: GcovDetection&) -> bool {
     if detection.status != GcovStatus.Unprobed {
         return detection.status == GcovStatus.Ready;
     }
@@ -309,7 +313,7 @@ fn gcov_resolve(compiler: const u8[:], project: const u8[:], scratch: const u8[:
         }
     }
     var found: u8[>..] = [];
-    var on_path = find_tool("gcov", found);
+    var on_path = find_tool_in("gcov", search_path, found);
     if on_path && sibling && found[..] == candidate[..] {
         on_path = false;
     }
@@ -325,4 +329,13 @@ fn gcov_resolve(compiler: const u8[:], project: const u8[:], scratch: const u8[:
         detection.status = GcovStatus.Missing;
     }
     return false;
+}
+
+fn gcov_resolve(compiler: const u8[:], project: const u8[:], scratch: const u8[:],
+    limits: process::Limits, detection: GcovDetection&) -> bool {
+    var search_path: u8[>..] = [];
+    if !env("PATH", search_path) {
+        return gcov_resolve_in(compiler[..], "", project, scratch, limits, detection);
+    }
+    return gcov_resolve_in(compiler[..], search_path[..], project, scratch, limits, detection);
 }

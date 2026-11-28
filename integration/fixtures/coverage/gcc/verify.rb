@@ -102,10 +102,28 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   names = debug_gcda.map { |path| File.basename(path) }
   FixtureSupport.assert(names.any? { |name| name.start_with?('tests-') },
                         'generated target .gcda missing', names)
+  FixtureSupport.assert(debug_gcda.all? { |path| File.dirname(path) == debug_profiles.to_s },
+                        '.gcda were not placed flat in the per-target directory',
+                        debug_gcda)
+  FixtureSupport.assert(debug_gcda.all? { |path| (File.size(path)).positive? },
+                        'empty .gcda file', debug_gcda)
   [project / 'src', project / 'test'].each do |directory|
     FixtureSupport.assert(directory.rglob('**/*.gcda').empty?,
                           '.gcda in project source', directory.to_s)
   end
+  log_path = project / 'goosetest_generated/coverage/default/debug/compile.log'
+  FixtureSupport.assert(log_path.file?, 'compile log is missing')
+  log_lines = log_path.read_text.lines.map(&:chomp).reject(&:empty?)
+  FixtureSupport.assert(!log_lines.empty?, 'compile log is empty')
+  FixtureSupport.assert(log_lines.size <= 4096, 'compile log is unbounded', log_lines.size)
+  FixtureSupport.assert(log_lines.all? { |line| line.start_with?('/') && line.end_with?('.c') },
+                        'compile log recorded a non-absolute or non-C argument', log_lines)
+  FixtureSupport.assert(log_lines.any? { |line| line.include?('/build/prog/') },
+                        'compile log missed the generated program source', log_lines)
+  FixtureSupport.assert(log_lines.any? { |line| line.include?('/build/runtime/') },
+                        'compile log missed the runtime source', log_lines)
+  FixtureSupport.assert(log_lines.none? { |line| line.include?('//') },
+                        'compile log recorded a doubled path', log_lines)
 
   stale = debug_profiles / 'stale.gcda'
   stale.write_text('not a gcov profile')
@@ -119,6 +137,21 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert(keep.file?, 'pre-run clean removed an unrelated file')
   FixtureSupport.assert_equal(debug_gcda, gcda_files(project),
                               'gcda set changed across an identical rerun')
+
+  relative = FixtureSupport.run_capture([cli, 'test', '--project', 'project'],
+                                        chdir: root, env: env, timeout: 300)
+  FixtureSupport.assert_equal(0, relative.status,
+                              "gcov relative project status #{[relative.stdout, relative.stderr].inspect}")
+  FixtureSupport.assert_includes(relative.stdout, 'Cases: 1 passed, 0 failed'.b,
+                                 'relative project cases')
+  FixtureSupport.assert(!(root / 'project' / 'project').exist?,
+                        'relative --project doubled the project path')
+  FixtureSupport.assert(!(project / 'project').exist?,
+                        'relative --project created a nested project copy')
+  FixtureSupport.assert_equal(debug_gcda, gcda_files(project),
+                              'relative --project moved the .gcda files')
+  FixtureSupport.assert(debug_gcda.all? { |path| File.dirname(path) == debug_profiles.to_s },
+                        'relative --project broke flat placement', debug_gcda)
 
   optimized = FixtureSupport.run_capture(
     [cli, 'test', '--project', project, '--profile', 'optimized'],
@@ -184,6 +217,26 @@ Dir.mktmpdir('goosetest-coverage-gcc-') do |temporary|
   FixtureSupport.assert(!observations.empty?, 'compiler wrapper was never invoked')
   FixtureSupport.assert(!observations.include?('GCOV_PREFIX'),
                         'compiler child received GCOV_PREFIX', observations)
+
+  cancel_bin = root / 'cancel-bin'
+  cancel_bin.mkdir
+  passthrough = cancel_bin / 'gcc-16'
+  passthrough.write_text("#!/bin/sh\nexec \"$GT_REAL_CC\" \"$@\"\n")
+  passthrough.chmod(0o755)
+  cancelling = cancel_bin / 'gcov-16'
+  cancelling.write_text("#!/bin/sh\nkill -INT $PPID\nsleep 30\n")
+  cancelling.chmod(0o755)
+  cancel_env = FixtureSupport.environment('GOOSE_HOME' => (root / 'cancel-cache').to_s,
+                                          'GOOSE_CC' => passthrough.to_s,
+                                          'GT_REAL_CC' => compiler.to_s)
+  cancel_env['SDKROOT'] = sdk unless sdk.nil?
+  cancelled = FixtureSupport.run_capture([cli, 'test', '--project', project],
+                                         chdir: root, env: cancel_env, timeout: 300)
+  FixtureSupport.assert_equal(130, cancelled.status,
+                              "gcov probe cancellation status #{[cancelled.stdout, cancelled.stderr].inspect}")
+  FixtureSupport.assert_includes(cancelled.stderr,
+                                 'coverage probe for target default was cancelled'.b,
+                                 'gcov probe cancellation message')
 end
 
 puts 'gcov instrumentation, placement, cleanup, and accuracy verification passed'

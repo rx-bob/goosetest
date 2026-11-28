@@ -46,23 +46,38 @@ fn contains(entries: const u8[:][:], needle: const u8[:]) -> bool {
     return false;
 }
 
-fn test_gcov_environment(outer: goosetest::Test&) {
-    with_collector("p", "debug") {
+fn check_gcov_prefix(project: const u8[:]) {
+    with_collector(project, "debug") {
         collector =>
         var plan = gcov_plan(collector, "default");
+        var expected: u8[>..] = [];
+        expected.append("GCOV_PREFIX=");
+        expected.append(plan.child_root[..]);
+        expected.append("/profiles");
+        assert(expected[..]
+            == "GCOV_PREFIX=goosetest_generated/coverage/default/debug/profiles");
         var entries: const u8[:][>..] = [];
         var storage: u8[>..] = [];
         assert(coverage::test_environment(plan, entries, storage));
         assert(entries.len == 2);
-        assert(entries[0]
-            == "GCOV_PREFIX=p/goosetest_generated/coverage/default/debug/profiles");
-        assert(entries[1] == "GCOV_PREFIX_STRIP=18");
-        assert(coverage::gcov_strip(plan.object_root[..]) == 18);
+        assert(entries[0] == expected[..]);
+        assert(entries[1] == "GCOV_PREFIX_STRIP=64");
+        assert(coverage::gcov_strip(plan.object_root[..]) == 64);
         var build_entries: const u8[:][>..] = [];
         var build_storage: u8[>..] = [];
         assert(coverage::build_environment(plan, build_entries, build_storage));
         assert(build_entries.len == 5);
         assert(!contains(build_entries[..], "GCOV_PREFIX"));
+    }
+}
+
+fn test_gcov_environment(outer: goosetest::Test&) {
+    check_gcov_prefix("p");
+    check_gcov_prefix("project");
+    check_gcov_prefix("/abs/project");
+    check_gcov_prefix("");
+    with_collector("project", "debug") {
+        collector =>
         var llvm = coverage::TargetPlan {
             target: "default",
             ready: true,
@@ -95,11 +110,19 @@ fn test_strip_computation(outer: goosetest::Test&) {
     assert(coverage::gcov_path_depth("") == 0);
     assert(coverage::gcov_path_depth("./goosetest_generated") == 2);
     assert(coverage::gcov_strip_margin() == 16);
-    assert(coverage::gcov_strip("/a/project/goosetest_generated") == 19);
-    assert(coverage::gcov_strip("/project/goosetest_generated") == 18);
-    assert(coverage::gcov_strip("./goosetest_generated") == 18);
-    assert(coverage::gcov_strip("/project/goosetest_generated")
-        > coverage::gcov_path_depth("/project/goosetest_generated"));
+    assert(coverage::gcov_strip_minimum() == 64);
+    assert(coverage::gcov_strip("goosetest_generated") == 64);
+    assert(coverage::gcov_strip("./goosetest_generated") == 64);
+    assert(coverage::gcov_strip("/project/goosetest_generated") == 64);
+    var deep: u8[>..] = [];
+    var component: i64 = 0;
+    while component < 70 {
+        deep.append("/segment");
+        component += 1;
+    }
+    assert(coverage::gcov_path_depth(deep[..]) == 70);
+    assert(coverage::gcov_strip(deep[..]) == 86);
+    assert(coverage::gcov_strip(deep[..]) > coverage::gcov_path_depth(deep[..]));
 }
 
 fn test_profile_scan_budget(outer: goosetest::Test&) {
@@ -155,6 +178,18 @@ fn test_profile_scan_budget(outer: goosetest::Test&) {
     assert(coverage::gcov_scan(str(root, "/absent"), missing_storage, missing)
         == coverage::GcovScanError.MissingDirectory);
     assert(missing.len == 0);
+    let only_dirs = str(root, "/only-dirs");
+    assert(make_dir(only_dirs));
+    assert(make_dir(str(only_dirs, "/d1")));
+    assert(make_dir(str(only_dirs, "/d1/d2")));
+    assert(make_dir(str(only_dirs, "/d1/d2/d3")));
+    var dir_storage: u8[>..] = [];
+    var dirs: const u8[:][>..] = [];
+    assert(coverage::gcov_scan_limited(only_dirs[..], dir_storage, dirs,
+        coverage::GcovScanLimits {
+            max_bytes: only_dirs.len + 6
+        }) == coverage::GcovScanError.ByteLimit);
+    assert(dirs.len == 0);
     assert(coverage::gcov_scan_text(coverage::GcovScanError.FileLimit)
         == "gcov profile count exceeds the limit");
 }
@@ -257,4 +292,70 @@ fn test_gcov_tool_resolution(outer: goosetest::Test&) {
     var no_sibling: u8[>..] = [];
     assert(!coverage::gcov_sibling("/usr/bin/clang", no_sibling));
     assert(!coverage::gcov_sibling("gcc-16", no_sibling));
+}
+
+fn test_gcov_resolver_branches(outer: goosetest::Test&) {
+    let root = selfhost_support::scratch(outer);
+    let limits = process::Limits {
+        deadline_ms: 5000,
+        grace_ms: 100,
+    };
+    let compiler = str(root, "/nowhere/gcc-16");
+    var absent = coverage::GcovDetection {
+        ..
+    };
+    assert(!coverage::gcov_resolve_in(compiler[..], "", ".", root[..], limits, absent));
+    assert(absent.status == coverage::GcovStatus.Missing);
+    assert(coverage::gcov_failure_text(absent.status)
+        == "gcov is unavailable for the selected C compiler");
+
+    let bin = str(root, "/bin");
+    assert(make_dir(bin));
+    let on_path = fake_tool(bin[..], "gcov", "gcov (GNU gcc) 16.2.0");
+    var found = coverage::GcovDetection {
+        ..
+    };
+    assert(coverage::gcov_resolve_in(compiler[..], bin[..], ".", root[..], limits, found));
+    assert(found.status == coverage::GcovStatus.Ready);
+    assert(found.tool[..] == on_path[..]);
+    assert(coverage::gcov_resolve_in(compiler[..], bin[..], ".", root[..], limits, found));
+    assert(found.status == coverage::GcovStatus.Ready);
+
+    let llvm_bin = str(root, "/llvm-bin");
+    assert(make_dir(llvm_bin));
+    fake_tool(llvm_bin[..], "gcov", "Apple LLVM version 17.0.0");
+    var stale_gnu = coverage::GcovDetection {
+        ..
+    };
+    assert(!coverage::gcov_resolve_in(compiler[..], llvm_bin[..], ".", root[..], limits, stale_gnu));
+    assert(stale_gnu.status == coverage::GcovStatus.NotGnu);
+    assert(coverage::gcov_failure_text(stale_gnu.status) == "gcov is not GNU gcov");
+
+    let sibling_bin = str(root, "/sibling-bin");
+    assert(make_dir(sibling_bin));
+    let sibling = fake_tool(sibling_bin[..], "gcov-16", "gcov (GNU gcc) 16.2.0");
+    var preferred = coverage::GcovDetection {
+        ..
+    };
+    assert(coverage::gcov_resolve_in(str(sibling_bin, "/gcc-16")[..], bin[..], ".", root[..],
+        limits, preferred));
+    assert(preferred.status == coverage::GcovStatus.Ready);
+    assert(preferred.tool[..] == sibling[..]);
+
+    let cancel_bin = str(root, "/cancel-bin");
+    assert(make_dir(cancel_bin));
+    let cancelling = str(cancel_bin, "/gcov-16");
+    assert(write_file(cancelling, "#!/bin/sh\nkill -INT $PPID\nsleep 30\n"));
+    assert(filesystem_support::chmod(cancelling, 493) == 0);
+    var cancelled = coverage::GcovDetection {
+        ..
+    };
+    assert(!coverage::gcov_resolve_in(str(cancel_bin, "/gcc-16")[..], "", ".", root[..],
+        limits, cancelled));
+    assert(cancelled.status == coverage::GcovStatus.Cancelled);
+    assert(cancelled.cancel_signal == 2);
+    assert(coverage::gcov_failure_text(cancelled.status) == "gcov probe was cancelled");
+    assert(!coverage::gcov_resolve_in(str(cancel_bin, "/gcc-16")[..], bin[..], ".", root[..],
+        limits, cancelled));
+    assert(cancelled.status == coverage::GcovStatus.Cancelled);
 }

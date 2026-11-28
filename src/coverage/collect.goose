@@ -205,8 +205,6 @@ fn collectable(collector: Collector&, plan: TargetPlan, process_status: i32) -> 
         collection_error(plan.backend));
 }
 
-// gcov places .gcda files through GCOV_PREFIX; parsing them is E4.S3, so the
-// bounded scan runs now and the target keeps an explicit provider error.
 fn collect_gcov(collector: Collector&, plan: TargetPlan, process_status: i32) -> bool {
     var storage: u8[>..] = [];
     var files: const u8[:][>..] = [];
@@ -222,17 +220,35 @@ fn collect_gcov(collector: Collector&, plan: TargetPlan, process_status: i32) ->
         collection_error(Backend.Gcov));
 }
 
-fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
-    process_status: i32, limits: process::Limits) -> bool {
-    if !collectable(collector, plan, process_status) {
-        return false;
+fn llvm_source_problem(project: const u8[:], entry: const u8[:], target: const u8[:],
+    compiler_home: const u8[:], compiled: CompiledBuffers&, index: SourceIndexBuffers&) -> const u8[:] {
+    var generated: u8[>..] = [];
+    if !find_generated_c(project, compiler_home, entry, generated) {
+        return "generated C file is missing";
     }
-    if plan.backend == Backend.Gcov {
-        return collect_gcov(collector, plan, process_status);
+    var generated_text: u8[>..] = [];
+    if !read_file(generated[..], generated_text) {
+        return "generated C file is unreadable";
     }
-    if !provider_profiles(collector, plan, process_status, limits) {
-        return false;
+    let roots: const u8[:][0] = [];
+    let scan_input = CompiledInput {
+        project: project,
+        entry: entry,
+        test_roots: roots,
+        target: target,
+        configured: false
+    };
+    if scan_compiled(generated_text[..], scan_input, compiled) != CompiledScanError.None {
+        return "compiled file scan failed";
     }
+    if build_index(project, compiled.files[..], index) != SourceIndexError.None {
+        return "source index failed";
+    }
+    return "";
+}
+
+fn collect_llvm(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
+    process_status: i32) -> bool {
     var compiled_paths, source_names, names: u8[>..] = [], [], [];
     var compiled_spans: CompiledSpan[>..] = [];
     var source_functions: SourceFunction[>..] = [];
@@ -266,27 +282,10 @@ fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
         files: mapped_files,
         warnings: mapping_warnings
     };
-    var generated: u8[>..] = [];
-    if !find_generated_c(collector.config.project, compiler_home, plan.entry, generated) {
-        return fail_target(collector, plan, plan.target, process_status, "generated C file is missing");
-    }
-    var generated_text: u8[>..] = [];
-    if !read_file(generated[..], generated_text) {
-        return fail_target(collector, plan, plan.target, process_status, "generated C file is unreadable");
-    }
-    let roots: const u8[:][0] = [];
-    let scan_input = CompiledInput {
-        project: collector.config.project,
-        entry: plan.entry,
-        test_roots: roots,
-        target: plan.target,
-        configured: false
-    };
-    if scan_compiled(generated_text[..], scan_input, compiled) != CompiledScanError.None {
-        return fail_target(collector, plan, plan.target, process_status, "compiled file scan failed");
-    }
-    if build_index(collector.config.project, compiled.files[..], index) != SourceIndexError.None {
-        return fail_target(collector, plan, plan.target, process_status, "source index failed");
+    let problem = llvm_source_problem(collector.config.project, plan.entry, plan.target,
+        compiler_home, compiled, index);
+    if problem.len > 0 {
+        return fail_target(collector, plan, plan.target, process_status, problem);
     }
     var input = MapInput {
         parse: parse,
@@ -295,4 +294,18 @@ fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
         compiled: compiled
     };
     return map_target(collector, plan, process_status, input);
+}
+
+fn collect(collector: Collector&, plan: TargetPlan, compiler_home: const u8[:],
+    process_status: i32, limits: process::Limits) -> bool {
+    if !collectable(collector, plan, process_status) {
+        return false;
+    }
+    if plan.backend == Backend.Gcov {
+        return collect_gcov(collector, plan, process_status);
+    }
+    if !provider_profiles(collector, plan, process_status, limits) {
+        return false;
+    }
+    return collect_llvm(collector, plan, compiler_home, process_status);
 }

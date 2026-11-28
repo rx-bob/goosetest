@@ -407,7 +407,7 @@ fn test_environment(plan: TargetPlan, entries: const u8[:][>..]&, storage: u8[>.
     }
     let selected = select(plan.backend);
     if selected.backend == Backend.Gcov {
-        return gcov_test_environment(plan.tool_root[..], plan.object_root[..], entries, storage);
+        return gcov_test_environment(plan.child_root[..], plan.object_root[..], entries, storage);
     }
     if !selected.capabilities.profiles {
         return false;
