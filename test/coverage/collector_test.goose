@@ -6,7 +6,10 @@ import std;
 
 import goosetest;
 import src.arguments;
+import src.config.validation;
 import src.coverage.collector;
+import src.coverage.llvm;
+import src.discovery.paths;
 import test_support.filesystem;
 import test_support.selfhost;
 
@@ -41,6 +44,23 @@ fn test_target_key(outer: goosetest::Test&) {
     assert(coverage::valid_target_key("", false));
     assert(coverage::valid_target_key("linux", true));
     assert(!coverage::valid_target_key("", true));
+}
+
+// Config decoding and the coverage layer share one 48-byte bound: a name config accepts is
+// always a legal single path segment, and one byte more is rejected by both.
+fn test_target_key_shared_bound(outer: goosetest::Test&) {
+    assert(discovery::MAX_TARGET_NAME_BYTES == 48);
+    var name: u8[>..] = [];
+    for index in 0..discovery::MAX_TARGET_NAME_BYTES {
+        name.push('x');
+    }
+    assert(config::valid_target_name(name[..]));
+    assert(coverage::valid_target_key(name[..], true));
+    assert(coverage::valid_target_key(name[..], false));
+    name.push('x');
+    assert(!config::valid_target_name(name[..]));
+    assert(!coverage::valid_target_key(name[..], true));
+    assert(!coverage::valid_target_key(name[..], false));
 }
 
 fn test_prepare_rejects_invalid_key(outer: goosetest::Test&) {
@@ -280,6 +300,21 @@ fn test_clean_target(outer: goosetest::Test&) {
         assert(!file_exists(str(project, "/", root, "/gcov-pairs/1.json")));
         assert(file_exists(str(project, "/", root, "/profiles/keep.txt")));
         assert(file_exists(str(project, "/", root, "/unrelated.txt")));
+        // Adversarial stale data: a nested profile is never read (the merge lists only flat
+        // *.profraw), so it may stay on disk without contributing, while every flat profile
+        // the merge would read was removed above.
+        filesystem_support::directory(project, str(root, "/profiles/deep"));
+        filesystem_support::directory(project, str(root, "/profiles/deep/gcda"));
+        filesystem_support::write(project, str(root, "/profiles/deep/old.profraw"), "deep");
+        filesystem_support::write(project, str(root, "/profiles/deep/old.profdata"), "deep");
+        filesystem_support::write(project, str(root, "/profiles/deep/gcda/old.gcda"), "deep");
+        filesystem_support::write(project, str(root, "/profiles/deep/gcda/old.profraw"), "deep");
+        var storage: u8[>..] = [];
+        var collected: const u8[:][>..] = [];
+        assert(coverage::collect_profiles(str(project, "/", root, "/profiles"), storage, collected) == 0);
+        assert(collected.len == 0);
+        assert(storage.len == 0);
+        assert(file_exists(str(project, "/", root, "/profiles/deep/old.profraw")));
         // Other targets and the report directory are never part of this target's cleanup.
         var other: u8[>..] = [];
         assert(read_file(str(project, "/goosetest_generated/coverage/other/debug/compiled-c.txt"),

@@ -11,6 +11,11 @@ let KEYWORDS: const u8[:][45] = [
     "u8", "u16", "u32", "u64", "f32", "f64",
 ];
 
+// Configured target names and coverage target keys share one bound: both become a single
+// path segment in the compiler cache and the coverage artifact tree, so a config-legal name
+// must never be rejected by the coverage layer and a longer name must never reach a path.
+let MAX_TARGET_NAME_BYTES = 48;
+
 fn identifier_start(byte: u8) -> bool {
     return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || byte == '_';
 }

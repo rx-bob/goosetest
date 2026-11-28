@@ -17,6 +17,15 @@ def snapshot(root)
   end
 end
 
+# Entries that must never change under a command, ignoring the coverage report directory:
+# `test` intentionally replaces the report on a preflight abort, which also touches the
+# project root and the directory mtime.
+def stable_entries(snapshot)
+  snapshot.reject do |path, _|
+    ['.', '', 'coverage', 'coverage/goose.json'].include?(path)
+  end
+end
+
 def run_fixture(cli, args, cwd, status = 0, contains = nil)
   result = run_capture([cli, *args], chdir: cwd, timeout: 15)
   assert(result.status == status, 'unexpected status',
@@ -83,11 +92,17 @@ Dir.mktmpdir('goosetest-cli-') do |temporary|
 
   (project / 'src/a.goose').rename(project / 'src/renamed.goose')
   before = snapshot(project)
-  %w[list check-mirror test].each do |command|
+  %w[list check-mirror].each do |command|
     result = run_fixture(cli, [command], project, 2, 'MISSING TEST  src/renamed.goose'.b)
     assert_includes(result.stderr, 'ORPHAN TEST  test/a_test.goose'.b)
+    assert_equal(before, snapshot(project), "#{command} mutated project")
   end
-  assert_equal(before, snapshot(project), 'missing-mirror audit mutated project')
+  result = run_fixture(cli, ['test'], project, 2, 'MISSING TEST  src/renamed.goose'.b)
+  assert_includes(result.stderr, 'ORPHAN TEST  test/a_test.goose'.b)
+  assert_equal(stable_entries(before), stable_entries(snapshot(project)),
+               'missing-mirror audit mutated project')
+  assert((project / 'coverage/goose.json').file?,
+         'preflight abort left the previous report in place')
   (project / 'src/renamed.goose').rename(project / 'src/a.goose')
 
   [
@@ -101,10 +116,14 @@ Dir.mktmpdir('goosetest-cli-') do |temporary|
   ].each do |content, error|
     (project / 'test/a_test.goose').write_text(content)
     before = snapshot(project)
-    %w[list check-mirror test].each do |command|
+    %w[list check-mirror].each do |command|
       run_fixture(cli, [command], project, 2, error.b)
+      assert_equal(before, snapshot(project), "#{command} mutated project")
     end
-    assert_equal(before, snapshot(project), 'invalid metadata mutated project')
+    run_fixture(cli, ['test'], project, 2, error.b)
+    assert_equal(stable_entries(before), stable_entries(snapshot(project)),
+                 'invalid metadata mutated project')
+    assert((project / 'coverage/goose.json').file?, 'invalid metadata wrote no report')
     assert(!(project / 'executed').exist?)
     assert(!(project / 'goosetest_generated').exist?)
   end
@@ -125,10 +144,12 @@ Dir.mktmpdir('goosetest-cli-') do |temporary|
   end
   unreadable.write_bytes('x' * 1_048_577)
   before = snapshot(project)
-  %w[check-mirror test].each do |command|
-    run_fixture(cli, [command], project, 2, 'max_file_bytes exceeded'.b)
-  end
+  run_fixture(cli, ['check-mirror'], project, 2, 'max_file_bytes exceeded'.b)
   assert_equal(before, snapshot(project), 'oversized source mutated project')
+  run_fixture(cli, ['test'], project, 2, 'max_file_bytes exceeded'.b)
+  assert_equal(stable_entries(before), stable_entries(snapshot(project)),
+               'oversized source mutated project')
+  assert((project / 'coverage/goose.json').file?, 'oversized source wrote no report')
   assert(!(project / 'executed').exist?)
   assert(!(project / 'goosetest_generated').exist?)
 

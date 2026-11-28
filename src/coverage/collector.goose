@@ -11,11 +11,9 @@ import src.coverage.llvm;
 import src.coverage.merge;
 import src.coverage.model;
 import src.coverage.provider;
+import src.discovery.paths;
 import src.platform.coverage_io;
 import src.platform.process;
-
-// The configured target-name bound, so a key always fits one path segment.
-let MAX_TARGET_KEY_BYTES = 48;
 
 struct Span {
     offset: i64 = 0,
@@ -66,6 +64,13 @@ struct CollectorConfig {
     fail_fast: bool = false,
     strict: bool = false,
 }
+struct Completion {
+    status: i32 = 0,
+    covered: i64 = 0,
+    functions: i64 = 0,
+    path: const u8[:] = "",
+    written: bool = false,
+}
 struct Collector {
     config: CollectorConfig = CollectorConfig {
         ..
@@ -82,7 +87,12 @@ struct Collector {
     },
     failure: bool = false,
     selection_warned: bool = false,
+    // Set only after the report was written: a repeated finish returns this first result
+    // instead of re-rendering or re-writing the document.
     published: bool = false,
+    completion: Completion = Completion {
+        ..
+    },
 }
 struct TargetPlan {
     ready: bool = false,
@@ -101,13 +111,6 @@ struct TargetPlan {
     backend: Backend = Backend.Unknown,
     error: const u8[:] = "",
     cancel_signal: i32 = 0,
-}
-struct Completion {
-    status: i32 = 0,
-    covered: i64 = 0,
-    functions: i64 = 0,
-    path: const u8[:] = "",
-    written: bool = false,
 }
 // How the target process ended, independent of its exit status classification.
 enum RunEnd {
@@ -143,12 +146,13 @@ fn target_key(name: const u8[:]) -> const u8[:] {
 // A coverage target key is exactly one directory segment under goosetest_generated/coverage.
 // Validation runs before any directory is created, so a rejected key never writes a path
 // outside the generated coverage root. Config decoding already rejects these shapes; this
-// check keeps the coverage layer safe when it is driven by another caller.
+// check keeps the coverage layer safe when it is driven by another caller. The length bound
+// is the shared configured-target bound, so a config-legal name always fits one segment.
 fn valid_target_key(name: const u8[:], configured: bool) -> bool {
     if name.len == 0 {
         return !configured;
     }
-    if name.len > MAX_TARGET_KEY_BYTES || name == "." || name == ".." {
+    if name.len > discovery::MAX_TARGET_NAME_BYTES || name == "." || name == ".." {
         return false;
     }
     for c in name {
@@ -170,6 +174,18 @@ fn append_span(collector: Collector&, value: const u8[:]) -> Span {
 
 fn span_text(collector: Collector&, span: Span) -> const u8[:] {
     return collector.arena[span.offset..span.offset + span.length];
+}
+
+// Every attempted target is recorded exactly once: a provider result, a prepared-plan
+// failure, or a pre-coverage failure the caller reports. Selection-excluded and not-run
+// targets never appear.
+fn has_target(collector: Collector&, target: const u8[:]) -> bool {
+    for record in collector.targets {
+        if span_text(collector, record.target) == target {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn add_result(collector: Collector&, result: ProviderResult) {
@@ -266,6 +282,10 @@ fn append_project_prefix(out: u8[>..]&, project: const u8[:]) {
     }
 }
 
+// Per-target artifacts live under <target-key>/<profile>/: the profile segment is an
+// intentional addition to the documented <target-key> root. It mirrors the compiler cache
+// layout and keeps a debug/optimized switch from reusing another profile's stale artifacts;
+// cleanup only ever touches the current target's current profile directory.
 fn fill_paths(collector: Collector&, plan: TargetPlan&, binary_path: const u8[:]) {
     plan.child_root.append("goosetest_generated/coverage/");
     plan.child_root.append(target_key(plan.target));

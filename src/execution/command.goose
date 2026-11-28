@@ -29,7 +29,6 @@ struct Result {
 
 struct Execution {
     target: Target,
-    compiler_home: const u8[:],
     binary_path: const u8[:],
     completion_path: const u8[:],
     fd: i32,
@@ -87,30 +86,6 @@ fn materialize(options: arguments::Options&, output: generation::Output&, fd: i3
             continue_allowed: true,
         };
     }
-    let cache_key: const u8[:] = if target.name.len == 0 {
-        "default"
-    } else {
-        target.name
-    };
-    var compiler_home: u8[>..] = [];
-    if !build::cache_home(compiler_home, options.cache_root, cache_key, options.profile,
-        collector.config.enabled) {
-        write_stderr("ERROR: compiler cache path exceeds 4095 bytes; run incomplete.\n");
-        return Result {
-            status: 2,
-            continue_allowed: true,
-        };
-    }
-    let cache_ready = staging::cache_prepare(options.project, compiler_home);
-    if cache_ready != 0 {
-        write_stderr(str("ERROR: compiler cache directory creation: ", -cache_ready,
-            " for target ", target_label(target), "; check --cache-root and directory permissions. ",
-            "Run incomplete.\n"));
-        return Result {
-            status: 2,
-            continue_allowed: true,
-        };
-    }
     var plan = coverage::TargetPlan {
         ..
     };
@@ -119,7 +94,6 @@ fn materialize(options: arguments::Options&, output: generation::Output&, fd: i3
     }
     return build_and_execute(options, Execution {
             target: target,
-            compiler_home: compiler_home[..],
             binary_path: binary_path[..],
             completion_path: completion_path[..],
             fd: fd
@@ -157,6 +131,33 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
             plan.ready = false;
         }
     }
+    // The cache partition follows the actual instrumentation decision: a run whose coverage
+    // plan is not ready builds plain objects into the plain partition, so instrumented and
+    // plain objects are only separated when instrumentation really happened.
+    let cache_key: const u8[:] = if target.name.len == 0 {
+        "default"
+    } else {
+        target.name
+    };
+    var compiler_home: u8[>..] = [];
+    if !build::cache_home(compiler_home, options.cache_root, cache_key, options.profile,
+        build_coverage) {
+        write_stderr("ERROR: compiler cache path exceeds 4095 bytes; run incomplete.\n");
+        return Result {
+            status: 2,
+            continue_allowed: true,
+        };
+    }
+    let cache_ready = staging::cache_prepare(options.project, compiler_home);
+    if cache_ready != 0 {
+        write_stderr(str("ERROR: compiler cache directory creation: ", -cache_ready,
+            " for target ", target_label(target), "; check --cache-root and directory permissions. ",
+            "Run incomplete.\n"));
+        return Result {
+            status: 2,
+            continue_allowed: true,
+        };
+    }
     var argv: const u8[:][>..] = [];
     build::append_arguments(argv, options.compiler, target.entry, output_path, options.profile,
         build::Config {
@@ -168,10 +169,10 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
         ..
     };
     let built = if build_coverage {
-        process::run_with_environment(argv, options.project, execution.compiler_home, build_entries[..],
+        process::run_with_environment(argv, options.project, compiler_home[..], build_entries[..],
             build_limits)
     } else {
-        process::run_with_goose_home(argv, options.project, execution.compiler_home, build_limits)
+        process::run_with_goose_home(argv, options.project, compiler_home[..], build_limits)
     };
     let status = stage_status(built, false);
     if status != 0 {
@@ -185,11 +186,12 @@ fn build_and_execute(options: arguments::Options&, execution: Execution,
             continue_allowed: process_clean(built),
         };
     }
-    return execute_target(options, execution, collector, plan);
+    return execute_target(options, execution, collector, plan, compiler_home[..]);
 }
 
 fn execute_target(options: arguments::Options&, execution: Execution,
-    collector: coverage::Collector&, plan: coverage::TargetPlan) -> Result {
+    collector: coverage::Collector&, plan: coverage::TargetPlan,
+    compiler_home: const u8[:]) -> Result {
     let target = execution.target;
     let execute_path = str("./goosetest_generated/", execution.binary_path);
     let execute: const u8[:][2] = [execute_path, "--goosetest-completion"];
@@ -226,8 +228,7 @@ fn execute_target(options: arguments::Options&, execution: Execution,
         outcome.continue_allowed = process_clean(ran);
     }
     if collector.config.enabled && test_coverage {
-        coverage::collect(collector, plan, execution.compiler_home,
-            run_end(ran, outcome.status), run_limits);
+        coverage::collect(collector, plan, compiler_home, run_end(ran, outcome.status), run_limits);
     }
     return outcome;
 }

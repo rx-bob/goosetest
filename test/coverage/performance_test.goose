@@ -16,7 +16,6 @@ import src.coverage.source_index_io;
 import src.discovery.model;
 import src.execution.command;
 import src.platform.filesystem;
-import src.platform.process;
 import test_support.filesystem;
 import test_support.selfhost;
 
@@ -109,7 +108,22 @@ fn prepare_tools(root: const u8[:]) -> u8[>..] {
 
 fn prepare_project(project: const u8[:]) {
     assert(make_dir(str(project, "/goosetest_generated")));
-    assert(write_file(str(project, "/goosetest_root.goose"), "fn main() {}\n"));
+    assert(write_file(str(project, "/goosetest_root.goose"), "fn main() -> i64 { return 0; }\n"));
+}
+
+// The fake build "produced" the generated C inside the compiler home it was given: the plain
+// cache home is goosetest_generated/cache/<target>/debug-coverage, and collect reads
+// <compiler_home>/build/prog/<module>/, so a real file keeps the pipeline on its success path.
+fn prepare_generated(project: const u8[:]) {
+    assert(make_dir(str(project, "/goosetest_generated/cache")));
+    assert(make_dir(str(project, "/goosetest_generated/cache/default")));
+    let home = str(project, "/goosetest_generated/cache/default/debug-coverage");
+    assert(make_dir(home[..]));
+    assert(make_dir(str(home[..], "/build")));
+    assert(make_dir(str(home[..], "/build/prog")));
+    assert(make_dir(str(home[..], "/build/prog/goosetest_root")));
+    assert(write_file(str(home[..], "/build/prog/goosetest_root/goosetest_root.c"),
+        "int main(void) { return 0; }\n"));
 }
 
 fn prepare_coverage(project: const u8[:]) {
@@ -141,7 +155,16 @@ fn ready_plan(project: const u8[:], root: const u8[:]) -> coverage::TargetPlan {
     return plan;
 }
 
-fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> command::Result {
+struct PipelineOutcome {
+    status: i32 = 0,
+    continue_allowed: bool = true,
+    targets: i64 = 0,
+    hits: i64 = 0,
+    failed: bool = false,
+    target_status: coverage::TargetStatus = coverage::TargetStatus.NotRun,
+}
+
+fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> PipelineOutcome {
     var project_buf: u8[>..] = [];
     var options = arguments::new_options(project_buf);
     options.project.append(project[..]);
@@ -163,13 +186,22 @@ fn pipeline(project: const u8[:], root: const u8[:], enabled: bool) -> command::
                 name: "",
                 entry: "goosetest_root.goose",
             },
-            compiler_home: "",
             binary_path: "tests",
             completion_path: "completion",
             fd: fd,
         }, collector, ready_plan(project[..], root));
     assert(filesystem::close_project(fd) == 0);
-    return result;
+    var outcome = PipelineOutcome {
+        status: result.status,
+        continue_allowed: result.continue_allowed,
+        targets: collector.targets.len,
+        hits: collector.hits.len,
+        failed: collector.failure,
+    };
+    if collector.targets.len > 0 {
+        outcome.target_status = collector.targets[0].status;
+    }
+    return outcome;
 }
 
 fn scenario(outer: goosetest::Test&, name: const u8[:]) -> u8[>..] {
@@ -187,10 +219,17 @@ fn test_single_build_and_run(outer: goosetest::Test&) {
     let project = str(root, "/project");
     let log = prepare_tools(root[..]);
     prepare_project(project[..]);
+    prepare_generated(project[..]);
     prepare_coverage(project[..]);
     let result = pipeline(project[..], root[..], true);
     assert(result.status == 0);
     assert(result.continue_allowed);
+    // The pipeline finished collect successfully: one target record with real hits, no
+    // failure. Counts below prove the build/run/provider work happened exactly once.
+    assert(result.targets == 1);
+    assert(result.target_status == coverage::TargetStatus.Complete);
+    assert(!result.failed);
+    assert(result.hits == 1);
     var calls: u8[>..] = [];
     assert(read_file(log[..], calls));
     assert(count_lines(calls[..], "build ", false) == 1);
@@ -211,6 +250,10 @@ fn test_disabled_path_no_provider_calls(outer: goosetest::Test&) {
     prepare_project(project[..]);
     let result = pipeline(project[..], root[..], false);
     assert(result.status == 0);
+    // Disabled coverage records nothing: no target, no hits, no failure flag.
+    assert(result.targets == 0);
+    assert(result.hits == 0);
+    assert(!result.failed);
     var calls: u8[>..] = [];
     assert(read_file(log[..], calls));
     assert(count_lines(calls[..], "build ", false) == 1);
@@ -299,9 +342,11 @@ fn test_source_index_single_pass(outer: goosetest::Test&) {
     assert(callers == 1);
 }
 
-// The publication boundary marks the collector before the atomic write and a repeated
-// finish leaves the bytes untouched. Only one production call site writes the report, and
-// the CLI calls finish once after the target loop.
+// The publication boundary writes once: after a successful finish the collector is marked
+// published and holds the real first completion. Removing the report and finishing again
+// must not recreate it, so this fails on a second write rather than only a second call site.
+// Only one production call site writes the report, and the CLI calls finish once after the
+// target loop; those structural scans stay as a second line of defense.
 fn test_report_written_once(outer: goosetest::Test&) {
     var total: i64 = 0;
     assert(scan_sources("coverage_io::write(", total));
@@ -314,10 +359,12 @@ fn test_report_written_once(outer: goosetest::Test&) {
     assert(count_text(runner_text[..], "publish_report(") == 1);
     var cli: u8[>..] = [];
     assert(read_file("src/cli.goose", cli));
-    assert(count_text(cli[..], "coverage::finish(") == 1);
+    // Two call sites: the preflight abort writes the incomplete document, and the target
+    // loop finishes exactly once afterwards.
+    assert(count_text(cli[..], "coverage::finish(") == 2);
     let loop_at = find(cli[..], "run_selected_targets(options");
-    let finish_at = find(cli[..], "coverage::finish(");
-    assert(loop_at >= 0 && finish_at > loop_at);
+    assert(loop_at >= 0);
+    assert(find(cli[loop_at..], "coverage::finish(") >= 0);
     let scratch = selfhost_support::scratch(outer);
     let project = filesystem_support::project(scratch, "report");
     var arena: u8[>..] = [];
@@ -343,15 +390,16 @@ fn test_report_written_once(outer: goosetest::Test&) {
     assert(read_file(str(project[..], "/coverage/goose.json"), report));
     assert(count_text(report[..], "\"name\":\"core\"") == 1);
     assert(count_text(report[..], "\"name\":\"extra\"") == 1);
+    // A second finish returns the stored first completion, not zero counts, and publishes
+    // nothing: with the document removed it must stay absent.
+    assert(delete_file(str(project[..], "/coverage/goose.json")));
     let repeated = coverage::finish(collector, 0);
-    assert(!repeated.written);
+    assert(repeated.written);
     assert(repeated.status == 0);
-    var unchanged: u8[>..] = [];
-    assert(read_file(str(project[..], "/coverage/goose.json"), unchanged));
-    assert(unchanged == report);
-    var after: u8[>..] = [];
-    assert(list_dir(str(project[..], "/coverage"), after));
-    assert(after == "goose.json\n");
+    assert(repeated.functions == 2);
+    assert(repeated.covered == completion.covered);
+    assert(repeated.path == completion.path);
+    assert(!file_exists(str(project[..], "/coverage/goose.json")));
 }
 
 fn add_target(collector: coverage::Collector&, target: const u8[:], entry: const u8[:]) {

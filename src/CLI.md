@@ -258,11 +258,26 @@ parents are created, and the report is published atomically. `--no-coverage`
 disables collection and report writing and conflicts with either other coverage
 option. `--coverage-strict` turns coverage failures into status 2; without it,
 coverage failures warn and preserve the test status. All three flags require
-`test`. `SOURCE_DATE_EPOCH` (non-negative decimal Unix seconds) fixes the
-report's `generated_at` so identical inputs render byte-identical JSON; an
-invalid value warns and falls back to the wall clock. Per-target artifacts live
-under `goosetest_generated/coverage/<target-or-default>/<profile>/`, and only the
+`test`. `SOURCE_DATE_EPOCH` fixes the report's `generated_at` so identical inputs
+render byte-identical JSON: decimal Unix seconds with no sign and no leading
+zeros, at most 253402300799 (the range the C compiler itself accepts). Any other
+value is a usage error with status 2 before any build, so a typo never fails
+inside the compiler. Without the variable `generated_at` is the wall clock, so
+two default runs differ only in that field; reproducible bytes require the fixed
+value. Per-target artifacts live under
+`goosetest_generated/coverage/<target-or-default>/<profile>/`, and only the
 current target's directory is cleaned before its build.
+
+A selected target that ends incomplete or cancelled records a failed coverage
+target with a deterministic error even when it failed before collection started,
+so the report's `incomplete` flag and target list stay consistent with the CLI
+summary. A `test` run that ends before the target loop (configuration, target
+resolution, discovery or mirror errors, generation, entry validation, zero-match
+selection, lock failure) replaces a previous report with
+the incomplete zero-function document and one `run_incomplete` warning; a run
+that produces no provider record at all (no target identity available) writes
+the `no_provider_data` variant instead. `--no-coverage` never writes or removes
+a report.
 
 Status 0 means completed passing tests, 1 means ordinary assertion failures,
 and 2 means usage, validation, generation, artifacts, compiler, fatal runtime,

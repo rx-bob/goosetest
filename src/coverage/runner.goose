@@ -55,10 +55,17 @@ fn summary_line(covered: i64, functions: i64, path: const u8[:]) -> u8[>..] {
 }
 
 // SOURCE_DATE_EPOCH (Unix seconds) makes a report reproducible for identical inputs.
-// Only non-negative decimal values with no sign or padding are accepted; an invalid value
-// is ignored with a warning so a typo cannot silently pin generated_at to the wrong time.
+// The C compiler rejects epochs above 253402300799 and the report must never pin a time the
+// compiler would refuse, so the parser accepts exactly the compiler's range: plain decimal
+// digits only (no sign, spaces or leading zeros) up to MAX_EPOCH. The CLI validates the
+// variable before any build, which keeps a typo from failing inside the compiler.
+let MAX_EPOCH: i64 = 253402300799;
+
 fn parse_epoch(value: const u8[:]) -> i64 {
-    if value.len == 0 || value.len > 18 {
+    if value.len == 0 || value.len > 12 {
+        return -1;
+    }
+    if value.len > 1 && value[0] == '0' {
         return -1;
     }
     var total: i64 = 0;
@@ -68,6 +75,9 @@ fn parse_epoch(value: const u8[:]) -> i64 {
         }
         total = total * 10 + (c - '0');
     }
+    if total > MAX_EPOCH {
+        return -1;
+    }
     return total;
 }
 
@@ -75,14 +85,14 @@ fn epoch_seconds(configured: i64) -> i64 {
     if configured >= 0 {
         return configured;
     }
+    // Without a valid override the report uses the wall clock, so two default runs differ
+    // only in generated_at. Byte-identical output requires a fixed SOURCE_DATE_EPOCH.
     var raw: u8[>..] = [];
     if env("SOURCE_DATE_EPOCH", raw) && raw.len > 0 {
         let parsed = parse_epoch(raw[..]);
         if parsed >= 0 {
             return parsed;
         }
-        write_stderr(str("WARNING: coverage: SOURCE_DATE_EPOCH must be a non-negative ",
-            "decimal integer of Unix seconds; using the wall clock\n"));
     }
     return time_ns() / 1000000000;
 }
@@ -98,7 +108,8 @@ fn apply_metadata(collector: Collector&, report: Report&) {
     report.fail_fast = collector.config.fail_fast;
 }
 
-fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false) -> Completion {
+fn finish_report(collector: Collector&, test_status: i32, incomplete_run: bool = false,
+    reason: const u8[:] = "") -> Completion {
     var completion = Completion {
         status: test_status,
         path: collector.config.output,
@@ -107,8 +118,9 @@ fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false)
         return completion;
     }
     if collector.published {
-        // The report is published at most once per run, after the target loop.
-        return completion;
+        // The document is published at most once per run: a repeated finish returns the
+        // real first result instead of re-rendering, re-writing, or reporting zero counts.
+        return collector.completion;
     }
     var results: ProviderResult[>..] = [];
     var hits: FunctionHit[>..] = [];
@@ -142,18 +154,31 @@ fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false)
     };
     var report = merge(results[..], buffers);
     apply_metadata(collector, report);
-    // Coverage was enabled but the run produced no provider record at all. Writing an
-    // explicit incomplete, zero-function report keeps this run's outcome in the file, so a
-    // previous successful report can never survive as if it were current.
+    // Coverage was enabled but the run produced no provider record at all. This zero-record
+    // document is the last-resort fallback for callers with no target identity: it claims no
+    // target (targets stays empty) and no success, only that no identity was available. The
+    // CLI records every selected target before finishing, so a CLI run with selected targets
+    // never reaches this branch; when a preflight abort reaches it, the caller supplies the
+    // deterministic reason and the run_incomplete warning names the run instead.
     let no_data = results.len == 0;
     if no_data {
-        push_warning(buffers, "no_provider_data", "", "coverage produced no provider data");
+        let code: const u8[:] = if reason.len > 0 {
+            "run_incomplete"
+        } else {
+            "no_provider_data"
+        };
+        let message: const u8[:] = if reason.len > 0 {
+            reason
+        } else {
+            "coverage produced no provider data"
+        };
+        push_warning(buffers, code, "", message);
         report.warnings = buffers.warnings;
     }
     // A target skipped by fail-fast (or by a prior fatal target) produced no coverage data.
     // It stays out of targets[] per the per-target rule; the report is marked incomplete
     // instead of pretending the selected set completed.
-    report.incomplete = report.incomplete || collector.failure || skipped || no_data;
+    report.incomplete = report.incomplete || collector.failure || incomplete_run || no_data;
     for warning in report.warnings {
         warn_mapping(warning);
     }
@@ -165,7 +190,9 @@ fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false)
     }
     let failed = collector.failure || no_data || buffers.error != Error.None
         || rendered != Error.None || !written;
-    if buffers.error != Error.None || rendered != Error.None {
+    if buffers.error != Error.None {
+        warn_failure("report", "coverage merge failed");
+    } else if rendered != Error.None {
         warn_failure("report", "cannot render the coverage report");
     } else if !written {
         warn_failure("report", "cannot write the coverage report");
@@ -180,5 +207,6 @@ fn finish_report(collector: Collector&, test_status: i32, skipped: bool = false)
     completion.covered = report.summary.covered;
     completion.functions = report.summary.functions;
     completion.written = written;
+    collector.completion = completion;
     return completion;
 }

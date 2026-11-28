@@ -424,6 +424,234 @@ Dir.mktmpdir('goosetest-coverage-wrapper-') do |temporary|
   FixtureSupport.assert_equal(true, FixtureSupport.json_load(no_data_path)['incomplete'],
                               'strict no-data report complete')
 
+  # A selected target that fails before coverage preparation still gets one honest record:
+  # a blocked cache directory for one target keeps the sibling's data, marks the run
+  # incomplete, and never leaves the report claiming completion.
+  blocked_cache = root / 'blocked-cache'
+  (blocked_cache / 'extra').mkpath
+  (blocked_cache / 'extra/debug-coverage').write_text('not a directory')
+  blocked_project = materialize.call('blocked-target-project')
+  blocked_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', blocked_project, '--cache-root', blocked_cache.to_s],
+    chdir: root, env: coverage_env, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, blocked_run.status, 'pre-coverage failure status')
+  blocked_report = FixtureSupport.json_load(blocked_project / 'coverage/goose.json')
+  FixtureSupport.assert_equal(true, blocked_report['incomplete'],
+                              'pre-coverage failure report complete')
+  FixtureSupport.assert_equal(%w[core extra],
+                              blocked_report['targets'].map { |entry| entry['name'] },
+                              'pre-coverage target list')
+  blocked_targets = blocked_report['targets'].to_h { |entry| [entry['name'], entry] }
+  FixtureSupport.assert_equal('complete', blocked_targets.fetch('core')['status'],
+                              'sibling target status')
+  FixtureSupport.assert_equal('failed', blocked_targets.fetch('extra')['status'],
+                              'pre-coverage failed status')
+  FixtureSupport.assert_equal('target did not reach coverage collection',
+                              blocked_targets.fetch('extra')['error'], 'pre-coverage target error')
+  FixtureSupport.assert_equal(4, blocked_report['summary']['functions'],
+                              'pre-coverage run lost sibling data')
+  FixtureSupport.assert_equal(2, blocked_report['summary']['covered'],
+                              'pre-coverage run lost sibling coverage')
+  FixtureSupport.assert_includes(blocked_run.stdout,
+                                 'TARGET extra PROFILE debug: incomplete (status 2)',
+                                 'CLI summary inconsistent with the report')
+
+  # When every selected target fails before coverage, the report still records both instead
+  # of falling back to targets:[] with no identity.
+  blocked_all = root / 'blocked-cache-all'
+  %w[core extra].each do |name|
+    (blocked_all / name).mkpath
+    (blocked_all / "#{name}/debug-coverage").write_text('not a directory')
+  end
+  blocked_all_project = materialize.call('blocked-all-project')
+  blocked_all_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', blocked_all_project, '--cache-root', blocked_all.to_s],
+    chdir: root, env: coverage_env, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, blocked_all_run.status, 'all-target pre-coverage status')
+  blocked_all_report = FixtureSupport.json_load(blocked_all_project / 'coverage/goose.json')
+  FixtureSupport.assert_equal(true, blocked_all_report['incomplete'],
+                              'all-target report complete')
+  FixtureSupport.assert_equal(%w[core extra],
+                              blocked_all_report['targets'].map { |entry| entry['name'] },
+                              'all-target records missing')
+  FixtureSupport.assert(blocked_all_report['targets'].all? { |entry| entry['status'] == 'failed' },
+                        'all-target statuses')
+  FixtureSupport.assert_equal(0, blocked_all_report['summary']['functions'],
+                              'all-target denominator')
+  FixtureSupport.assert(blocked_all_report['files'].empty?, 'all-target files')
+
+  # Preflight aborts replace a previous success with the incomplete zero document and one
+  # run_incomplete warning; --no-coverage leaves that report untouched.
+  stale_project = materialize.call('stale-project')
+  stale_path = stale_project / 'coverage/goose.json'
+  warm = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                    chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert(warm.status.zero?, 'stale warm run failed', warm.stderr)
+  FixtureSupport.assert_equal(false, FixtureSupport.json_load(stale_path)['incomplete'],
+                              'warm report not complete')
+  long_name = "test_#{'x' * 60}"
+  (stale_project / 'test/core/core_test.goose').write_text(<<~GOOSE)
+    namespace core_only_test;
+
+    import goosetest;
+    import src.shared;
+
+    fn #{long_name}(t: goosetest::Test&) {
+        t.assert_eq(7, shared::used());
+    }
+  GOOSE
+  overlong = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                        chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert_equal(2, overlong.status, 'overlong identifier status')
+  FixtureSupport.assert_includes(overlong.stderr, 'test identifier exceeds 48 bytes',
+                                 'overlong identifier diagnostic')
+  FixtureSupport.assert_includes(overlong.stderr, 'WARNING: coverage run_incomplete:',
+                                 'preflight abort warning')
+  overlong_report = FixtureSupport.json_load(stale_path)
+  FixtureSupport.assert_equal(true, overlong_report['incomplete'], 'preflight report complete')
+  FixtureSupport.assert(overlong_report['targets'].empty?, 'preflight report claimed targets')
+  FixtureSupport.assert_equal(0, overlong_report['summary']['functions'],
+                              'preflight report kept stale functions')
+  FixtureSupport.assert_equal(1, overlong_report['warnings'].length,
+                              'preflight warning count')
+  FixtureSupport.assert_equal('run_incomplete', overlong_report['warnings'].first['code'],
+                              'preflight warning code')
+  overlong_digest = FixtureSupport.digest(stale_path)
+  plain_abort = FixtureSupport.run_capture(
+    [cli, 'test', '--project', stale_project, '--no-coverage'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, plain_abort.status, 'no-coverage preflight status')
+  FixtureSupport.assert_equal(overlong_digest, FixtureSupport.digest(stale_path),
+                              '--no-coverage touched the report')
+
+  (stale_project / 'test/core/core_test.goose').write_text(<<~'GOOSE')
+    namespace core_only_test;
+
+    import goosetest;
+    import src.shared;
+
+    fn test_shared(t: goosetest::Test&) {
+        t.assert_eq(7, shared::used());
+    }
+  GOOSE
+  warm_again = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                          chdir: root, env: reproducible, timeout: 600)
+  FixtureSupport.assert(warm_again.status.zero?, 'stale warm rerun failed', warm_again.stderr)
+  zero = FixtureSupport.run_capture(
+    [cli, 'test', '--project', stale_project, '--filter', '::no_such_test'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert_equal(2, zero.status, 'zero-match status')
+  zero_report = FixtureSupport.json_load(stale_path)
+  FixtureSupport.assert_equal(true, zero_report['incomplete'], 'zero-match report complete')
+  FixtureSupport.assert_equal('::no_such_test', zero_report['filter'],
+                              'zero-match lost the filter')
+  FixtureSupport.assert(zero_report['targets'].empty?, 'zero-match claimed targets')
+  FixtureSupport.assert_equal(1, zero_report['warnings'].length, 'zero-match warning count')
+  FixtureSupport.assert_equal('run_incomplete', zero_report['warnings'].first['code'],
+                              'zero-match warning code')
+
+  # Default runs are byte-identical apart from generated_at; reproducible bytes require a
+  # fixed SOURCE_DATE_EPOCH (the union block above already proved that case).
+  default_one = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                           chdir: root, env: coverage_env, timeout: 600)
+  FixtureSupport.assert(default_one.status.zero?, 'default run one failed', default_one.stderr)
+  first_bytes = stale_path.read_text
+  sleep 1
+  default_two = FixtureSupport.run_capture([cli, 'test', '--project', stale_project],
+                                           chdir: root, env: coverage_env, timeout: 600)
+  FixtureSupport.assert(default_two.status.zero?, 'default run two failed', default_two.stderr)
+  second_bytes = stale_path.read_text
+  normalize = ->(text) { text.gsub(/"generated_at":\d+/, '"generated_at":0') }
+  FixtureSupport.assert_equal(normalize.call(first_bytes), normalize.call(second_bytes),
+                              'default runs differed beyond generated_at')
+  FixtureSupport.assert(JSON.parse(first_bytes)['generated_at'] > 1_700_000_000,
+                        'default generated_at is not the wall clock')
+
+  # SOURCE_DATE_EPOCH is validated to the compiler's own range before any build, so a typo
+  # reports a usage error instead of failing inside clang.
+  epoch_project = materialize.call('epoch-project')
+  { 'abc' => 2, '-1' => 2, '01700000000' => 2, '253402300800' => 2 }.each do |value, status|
+    epoch_run = FixtureSupport.run_capture(
+      [cli, 'test', '--project', epoch_project],
+      chdir: root, env: coverage_env.merge('SOURCE_DATE_EPOCH' => value), timeout: 600
+    )
+    FixtureSupport.assert_equal(status, epoch_run.status, "SOURCE_DATE_EPOCH=#{value} status")
+    FixtureSupport.assert_includes(epoch_run.stderr, 'SOURCE_DATE_EPOCH must be',
+                                   "SOURCE_DATE_EPOCH=#{value} diagnostic")
+    FixtureSupport.assert(!epoch_run.stdout.include?('compiling the runtime'),
+                          "SOURCE_DATE_EPOCH=#{value} reached a build")
+  end
+  max_epoch = FixtureSupport.run_capture(
+    [cli, 'test', '--project', epoch_project],
+    chdir: root, env: coverage_env.merge('SOURCE_DATE_EPOCH' => '253402300799'), timeout: 600
+  )
+  FixtureSupport.assert(max_epoch.status.zero?, 'max epoch rejected', max_epoch.stderr)
+  FixtureSupport.assert_equal(
+    253402300799,
+    FixtureSupport.json_load(epoch_project / 'coverage/goose.json')['generated_at'],
+    'max epoch not recorded'
+  )
+
+  # A selected target filtered down to zero cases stays absent, makes no compiler call, and
+  # leaves the run complete. Stale profiles: flat files are cleaned, a deep nested profile
+  # is never read (hits stay 1), and another target's directory is untouched.
+  excluded_project = materialize.call('excluded-project')
+  excluded_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', excluded_project, '--target', 'core', '--target', 'extra',
+     '--filter', 'core_only_test'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert(excluded_run.status.zero?, 'excluded run failed', excluded_run.stderr)
+  FixtureSupport.assert_includes(excluded_run.stdout,
+                                 'TARGET extra: selection excluded; no compiler call',
+                                 'excluded target ran')
+  excluded_report = FixtureSupport.json_load(excluded_project / 'coverage/goose.json')
+  FixtureSupport.assert_equal(['core'], excluded_report['targets'].map { |entry| entry['name'] },
+                              'excluded target recorded')
+  FixtureSupport.assert_equal(false, excluded_report['incomplete'], 'excluded run incomplete')
+  FixtureSupport.assert(!(excluded_project / 'goosetest_generated/cache/extra').exist?,
+                        'excluded target compiler cache created')
+  profile_dir = excluded_project / 'goosetest_generated/coverage/core/debug/profiles'
+  (profile_dir / 'deep').mkpath
+  (profile_dir / 'stale.profraw').write_text('stale')
+  (profile_dir / 'stale.profdata').write_text('stale')
+  (profile_dir / 'deep/old.profraw').write_text('deep')
+  (profile_dir / 'deep/old.gcda').write_text('deep')
+  extra_profile = excluded_project / 'goosetest_generated/coverage/extra/debug/profiles'
+  extra_profile.mkpath
+  (extra_profile / 'keep.profraw').write_text('other')
+  stale_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', excluded_project, '--target', 'core'],
+    chdir: root, env: reproducible, timeout: 600
+  )
+  FixtureSupport.assert(stale_run.status.zero?, 'stale profile run failed', stale_run.stderr)
+  FixtureSupport.assert(!(profile_dir / 'stale.profraw').exist?, 'flat stale profraw survived')
+  FixtureSupport.assert(!(profile_dir / 'stale.profdata').exist?, 'flat stale profdata survived')
+  FixtureSupport.assert((profile_dir / 'deep/old.profraw').exist?, 'nested profile deleted')
+  FixtureSupport.assert((profile_dir / 'deep/old.gcda').exist?, 'nested gcda deleted')
+  FixtureSupport.assert((extra_profile / 'keep.profraw').exist?, 'other target cleaned')
+  stale_report = FixtureSupport.json_load(excluded_project / 'coverage/goose.json')
+  stale_shared = stale_report['files'].find { |entry| entry['path'] == 'src/shared.goose' }
+  stale_used = stale_shared['functions'].find { |entry| entry['qualified_name'] == 'shared::used' }
+  FixtureSupport.assert_equal(1, stale_used['hits'], 'stale profile contributed hits')
+
+  # A coverage run whose preparation fails builds plain objects into the plain partition,
+  # so the instrumented partition never holds an uninstrumented build.
+  corner_project = materialize.call('corner-project')
+  corner_run = FixtureSupport.run_capture(
+    [cli, 'test', '--project', corner_project],
+    chdir: root, env: coverage_env.merge('PATH' => tool_path.to_s), timeout: 600
+  )
+  FixtureSupport.assert(corner_run.status.zero?, 'corner run changed status', corner_run.stderr)
+  FixtureSupport.assert((corner_project / 'goosetest_generated/cache/core/debug').directory?,
+                        'unprepared coverage build missed the plain partition')
+  FixtureSupport.assert(!(corner_project / 'goosetest_generated/cache/core/debug-coverage').exist?,
+                        'unprepared coverage build used the coverage partition')
+
   # Structural cost guarantees: a compiler shim counts builds, each target prints an
   # execution marker, and provider shims fail loudly if the disabled path invokes one.
   build_log = root / 'build-calls.log'

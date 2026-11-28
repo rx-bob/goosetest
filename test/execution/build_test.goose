@@ -96,4 +96,33 @@ fn test_cache_partition(outer: goosetest::Test&) {
     }
     var too_long: u8[>..] = [];
     assert(!build::cache_home(too_long, long_root, "default", arguments::Profile.Debug, true));
+    // Exact boundary: the accepted path is at most 4095 bytes. For target "default" and the
+    // debug profile the plain suffix is 14 bytes and the coverage suffix is 23, so the
+    // largest absolute root is 4081 (plain) or 4072 (covered) and one byte more is rejected.
+    var plain_exact_root: u8[>..] = [];
+    plain_exact_root.push('/');
+    for index in 0..4080 {
+        plain_exact_root.push('x');
+    }
+    var plain_exact: u8[>..] = [];
+    assert(build::cache_home(plain_exact, plain_exact_root, "default", arguments::Profile.Debug,
+        false));
+    assert(plain_exact.len == 4095);
+    plain_exact_root.push('x');
+    var plain_over: u8[>..] = [];
+    assert(!build::cache_home(plain_over, plain_exact_root, "default", arguments::Profile.Debug,
+        false));
+    var covered_exact_root: u8[>..] = [];
+    covered_exact_root.push('/');
+    for index in 0..4071 {
+        covered_exact_root.push('x');
+    }
+    var covered_exact: u8[>..] = [];
+    assert(build::cache_home(covered_exact, covered_exact_root, "default",
+        arguments::Profile.Debug, true));
+    assert(covered_exact.len == 4095);
+    covered_exact_root.push('x');
+    var covered_over: u8[>..] = [];
+    assert(!build::cache_home(covered_over, covered_exact_root, "default",
+        arguments::Profile.Debug, true));
 }

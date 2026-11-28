@@ -321,6 +321,14 @@ fn test_source_date_epoch(outer: goosetest::Test&) {
     assert(coverage::parse_epoch("12x") == -1);
     assert(coverage::parse_epoch(" 1") == -1);
     assert(coverage::parse_epoch("9999999999999999999") == -1);
+    // The range is the compiler's own: clang rejects anything above 253402300799, so the
+    // report must never pin a time the build would refuse.
+    assert(coverage::parse_epoch("253402300799") == 253402300799);
+    assert(coverage::parse_epoch("253402300800") == -1);
+    assert(coverage::parse_epoch("999999999999") == -1);
+    // No padding: a leading zero would make two spellings of one epoch render differently.
+    assert(coverage::parse_epoch("007") == -1);
+    assert(coverage::parse_epoch("001700000000") == -1);
 }
 
 // The same inputs and fixed epoch must render byte-identical JSON even when the targets
@@ -492,5 +500,49 @@ fn test_no_data_not_stale(outer: goosetest::Test&) {
         assert(find(report[..], "\"summary\":{\"functions\":0,\"covered\":0,\"hits\":0") >= 0);
         assert(find(report[..], "\"code\":\"no_provider_data\"") >= 0);
         assert(find(report[..], "coverage produced no provider data") >= 0);
+    }
+}
+
+// A test run that ends before the target loop has no target identity: it replaces the
+// report with the same incomplete zero-record document, an explicit run_incomplete warning,
+// and the literal selection flags. The CLI uses this for preflight aborts so a stale success
+// cannot look current.
+fn test_preflight_abort_document(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    filesystem_support::directory(project, "coverage");
+    filesystem_support::write(project, "coverage/goose.json", "{\"stale-marker\":true}\n");
+    with_collector(project[..], "coverage/goose.json", false, true, -1, "::missing", "unit", true,
+        false) {
+        collector =>
+        let completion = coverage::finish(collector, 2, false,
+            "run ended before any target executed");
+        assert(completion.written);
+        assert(completion.status == 2);
+        assert(completion.functions == 0);
+        var report: u8[>..] = [];
+        assert(read_file(str(project, "/coverage/goose.json"), report));
+        assert(find(report[..], "stale-marker") < 0);
+        assert(find(report[..], "\"incomplete\":true") >= 0);
+        assert(find(report[..], "\"targets\":[]") >= 0);
+        assert(find(report[..], "\"code\":\"run_incomplete\"") >= 0);
+        assert(find(report[..], "run ended before any target executed") >= 0);
+        assert(find(report[..], "\"filter\":\"::missing\"") >= 0);
+        assert(find(report[..], "\"suite\":\"unit\"") >= 0);
+        assert(find(report[..], "\"filtered\":true") >= 0);
+    }
+}
+
+// has_target is the guard that keeps a pre-coverage failure record from duplicating a
+// record the target already produced.
+fn test_has_target(outer: goosetest::Test&) {
+    let scratch = selfhost_support::scratch(outer);
+    let project = filesystem_support::project(scratch, "p");
+    with_collector(project[..], "coverage/goose.json", false, true) {
+        collector =>
+        add_target(collector, "core", "core.goose", 1, 2);
+        assert(coverage::has_target(collector, "core"));
+        assert(!coverage::has_target(collector, "extra"));
+        assert(!coverage::has_target(collector, "default"));
     }
 }

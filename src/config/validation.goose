@@ -5,7 +5,7 @@ import src.config.json;
 import src.config.model;
 import src.discovery.paths;
 
-let MAX_NAME = 48;
+let MAX_NAME = discovery::MAX_TARGET_NAME_BYTES;
 
 fn valid_target_name(value: u8[:]) -> bool {
     if value.len == 0 || value.len > MAX_NAME || value[0] < 'a' || value[0] > 'z'

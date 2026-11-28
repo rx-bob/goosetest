@@ -46,6 +46,10 @@ fn run(options: arguments::Options&) -> i32 {
         write_stdout(arguments::help_text());
         return 0;
     }
+    if options.command == arguments::Command.Test && !valid_epoch() {
+        abandon_run(options, false);
+        return 2;
+    }
     var config_text: u8[>..] = [];
     var config_targets: config::Target[>..] = [];
     var config_roots: config::TestRoot[>..] = [];
@@ -56,15 +60,35 @@ fn run(options: arguments::Options&) -> i32 {
     );
     if config::load(configuration, options.project) != 0 {
         write_stderr(str("ERROR: ", configuration.field, ": ", configuration.error, "\n"));
+        abandon_run(options, configuration.configured);
         incomplete();
         return 2;
     }
     return run_project(options, configuration);
 }
 
+// The C compiler inherits SOURCE_DATE_EPOCH and rejects anything outside its own range, so
+// an invalid value would fail the build before the report could fall back. Validate the same
+// range here, once, as a usage error, so the diagnostic names the variable instead of a
+// compiler error. Other commands never build and never consult the variable.
+fn valid_epoch() -> bool {
+    var raw: u8[>..] = [];
+    if !env("SOURCE_DATE_EPOCH", raw) || raw.len == 0 {
+        return true;
+    }
+    if coverage::parse_epoch(raw[..]) >= 0 {
+        return true;
+    }
+    write_stderr(str("ERROR: SOURCE_DATE_EPOCH must be a non-negative decimal integer of ",
+        "Unix seconds no greater than ", coverage::MAX_EPOCH,
+        ", without a sign or leading zeros.\n"));
+    return false;
+}
+
 fn run_project(options: arguments::Options&, configuration: config::Configuration&) -> i32 {
     var selected: i64[>..] = [];
     if !resolve_targets(options, configuration, selected) {
+        abandon_run(options, configuration.configured);
         incomplete();
         return 2;
     }
@@ -90,6 +114,7 @@ fn run_project(options: arguments::Options&, configuration: config::Configuratio
     }
     if discovery::status(inventory) != 0 {
         write_stderr(str("ERROR: ", cli_output::escaped(discovery::error_text(inventory)), "\n"));
+        abandon_run(options, configuration.configured);
         incomplete();
         return 2;
     }
@@ -108,6 +133,7 @@ fn run_selected(
         var executable: i64 = 0;
         let count = preflight_target(options, inventory, configuration, target_index, target, executable);
         if count < 0 {
+            abandon_run(options, configuration.configured);
             return 2;
         }
         match_counts.push(count);
@@ -116,6 +142,7 @@ fn run_selected(
     }
     if options.command != arguments::Command.CheckMirror && total_matches == 0 {
         write_stderr("ERROR: selection matched zero cases; no tests executed.\n");
+        abandon_run(options, configuration.configured);
         incomplete();
         return 2;
     }
@@ -146,10 +173,12 @@ fn execute_targets(
 ) -> i32 {
     let fd = create_execution_lock(options, configuration, selected, match_counts);
     if fd < 0 {
+        abandon_run(options, configuration.configured);
         return 2;
     }
     if !validate_selected_entries(configuration, selected, match_counts, fd) {
         filesystem::close_project(fd);
+        abandon_run(options, configuration.configured);
         incomplete();
         return 2;
     }
@@ -184,15 +213,23 @@ fn execute_targets(
         write_stderr(str("ERROR: execution lock release: ", closed, "\n"));
         status = 2;
     }
+    // A selected target can fail before coverage preparation (generation, artifacts,
+    // staging, cache setup). It has no provider record, yet the CLI summary names it
+    // incomplete. Record it once here so the report cannot claim a complete run or omit the
+    // failed target while a successful sibling still contributes its data.
+    record_missing_targets(configuration, selected, results, collector);
     // A selected target that never ran (fail-fast or a fatal earlier target) produced no
-    // coverage data. It is not reported as a target, but the run is not complete either.
-    var skipped = false;
+    // coverage data and is not reported as a target, but the run is not complete either. An
+    // incomplete or cancelled target is incomplete by definition, even if a future path
+    // forgets to record it.
+    var incomplete_run = false;
     for result in results {
-        if result.state == targets::State.NotRun {
-            skipped = true;
+        if result.state == targets::State.NotRun || result.state == targets::State.Incomplete
+            || result.state == targets::State.Cancelled {
+            incomplete_run = true;
         }
     }
-    let completion = coverage::finish_report(collector, status, skipped);
+    let completion = coverage::finish_report(collector, status, incomplete_run);
     status = completion.status;
     print_target_summary(options, configuration, selected, results, status);
     if collector.config.enabled {
@@ -200,6 +237,60 @@ fn execute_targets(
             completion.path));
     }
     return status;
+}
+
+fn record_missing_targets(configuration: config::Configuration&, selected: i64[:],
+    results: targets::Result[:], collector: coverage::Collector&) {
+    if !collector.config.enabled {
+        return;
+    }
+    for target_index, offset in selected {
+        let state = results[offset].state;
+        if state != targets::State.Incomplete && state != targets::State.Cancelled {
+            continue;
+        }
+        let target = selected_target(configuration, target_index);
+        let label = target_label(target);
+        if coverage::has_target(collector, label) {
+            continue;
+        }
+        // No toolchain was detected for this target, so no compiler or backend is claimed.
+        let message: const u8[:] = if state == targets::State.Cancelled {
+            "target was cancelled before coverage collection"
+        } else {
+            "target did not reach coverage collection"
+        };
+        coverage::add_failure(collector, label, coverage::TargetStatus.Failed, message, "",
+            coverage::Backend.Unknown);
+    }
+}
+
+// A test run that ends before the target loop would leave a previous successful report in
+// place, looking current. With coverage enabled, publish the explicit incomplete zero-record
+// document instead (one run_incomplete warning plus the literal selection flags). The
+// no-identity fallback stays for callers that never know a target; --no-coverage never
+// writes or deletes anything.
+fn abandon_run(options: arguments::Options&, configured: bool) {
+    if options.command != arguments::Command.Test || options.no_coverage {
+        return;
+    }
+    var arena: u8[>..] = [];
+    var hits: coverage::HitRecord[>..] = [];
+    var files: coverage::Span[>..] = [];
+    var targets: coverage::TargetRecord[>..] = [];
+    var collector = coverage::new_collector(coverage::CollectorConfig {
+            enabled: true,
+            configured: configured,
+            project: options.project,
+            output: options.coverage_output,
+            profile: arguments::profile_name(options.profile),
+            suite: selection::suite_name(options.suite),
+            filter: options.filter,
+            filtered: options.filter.len > 0 || options.suite != selection::Suite.All,
+            fail_fast: options.fail_fast,
+            strict: options.coverage_strict,
+        }, arena, hits, files, targets);
+    coverage::finish_report(collector, 2, false, "run ended before any target executed");
 }
 
 fn create_execution_lock(options: arguments::Options&, configuration: config::Configuration&,
