@@ -46,7 +46,9 @@ struct signal_scope {
 
 // Sentinel-owned ephemeral roots live in the user's tree during goose build. Unlink them from
 // the same async-signal-safe path that observes cancellation, so Ctrl-C leaves a clean repo.
-extern void gt_stage_ephemeral_cleanup(void);
+// Programs that link the process scope without the staging scope (the installer, the process
+// oracle) get this no-op; linking staging.c replaces it with the strong definition.
+__attribute__((weak, noinline)) void gt_stage_ephemeral_cleanup(void) {}
 
 static void on_cancel(int number) {
     gt_stage_ephemeral_cleanup();
