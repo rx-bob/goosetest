@@ -64,7 +64,7 @@ fn test_target_key_shared_bound(outer: goosetest::Test&) {
 }
 
 fn test_prepare_rejects_invalid_key(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     var arena: u8[>..] = [];
     var hits: coverage::HitRecord[>..] = [];
@@ -211,7 +211,7 @@ fn test_fill_paths(outer: goosetest::Test&) {
 }
 
 fn test_make_coverage_dirs(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let workspace = str(scratch, "/workspace");
     assert(make_dir(workspace));
     with_collector(".", "debug") {
@@ -231,7 +231,7 @@ fn test_make_coverage_dirs(outer: goosetest::Test&) {
 }
 
 fn test_clean_target(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let workspace = str(scratch, "/workspace");
     assert(make_dir(workspace));

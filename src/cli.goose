@@ -222,7 +222,7 @@ fn execute_targets(
         write_stderr(str("ERROR: execution lock release: ", closed, "\n"));
         status = 2;
     }
-    // A selected target can fail before coverage preparation (generation, artifacts,
+    // A selected target can fail before coverage preparation (generation, ephemeral
     // staging, cache setup). It has no provider record, yet the CLI summary names it
     // incomplete. Record it once here so the report cannot claim a complete run or omit the
     // failed target while a successful sibling still contributes its data.

@@ -42,7 +42,7 @@ fn test_build_environment(outer: goosetest::Test&) {
 }
 
 fn test_parse_function_records(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = str(root, "/export.json");
     var json: u8[>..] = [];
     json.append("{\"data\":[{\"functions\":[{\"name\":\"alpha_beta_g\",\"count\":3,");
@@ -74,7 +74,7 @@ fn test_parse_function_records(outer: goosetest::Test&) {
 }
 
 fn test_profile_tools(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let profiles = str(root, "/profiles");
     assert(make_dir(profiles));
     assert(write_file(str(profiles, "/run.profraw"), "raw"));
@@ -121,7 +121,7 @@ fn test_profile_tools(outer: goosetest::Test&) {
 }
 
 fn test_missing_tool(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     assert(write_file(str(root, "/run.profraw"), ""));
     let tools = coverage::Tools {
         profdata: "/definitely/missing/llvm-profdata",

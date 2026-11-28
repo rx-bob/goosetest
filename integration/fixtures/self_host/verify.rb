@@ -6,6 +6,8 @@ require_relative '../support'
 
 REPO = Pathname.new(__dir__).parent.parent.parent
 TOKEN = /[A-Za-z_][A-Za-z_0-9]*|[^\s]/
+# Configured projects qualify every case with its target, so the oracle carries the prefix.
+TARGET = json_load(REPO / 'goosetest.json')['targets'].first['name']
 
 # Skip comments and quoted literals before recognizing declarations.
 def source_tokens(source)
@@ -65,7 +67,7 @@ def inventory(project)
         if depth.zero? && token == 'fn' && tokens[index + 1][0].start_with?('test_')
           assert(namespace, 'test declaration outside namespace', path)
           name = tokens[index + 1][0]
-          identity = "#{path.relative_path_from(project)}::#{namespace}::#{name}"
+          identity = "#{TARGET}::#{path.relative_path_from(project)}::#{namespace}::#{name}"
           assert(!records.key?(identity), 'duplicate identity', identity)
           records[identity] = [path.relative_path_from(project), offset]
           count += 1
@@ -106,7 +108,11 @@ def main
     work = Pathname.new(temporary)
     scratch = work / 'scratch'
     scratch.mkdir
-    env = environment('GOOSE_HOME' => (work / 'cache').to_s, 'TMPDIR' => scratch.to_s)
+    # GOOSETEST_RUNTIME is deliberately absent: this checkout *is* the runtime package, and
+    # declaring it as an external package collides with the project's own goosetest module.
+    env = without_environment('GOOSETEST_RUNTIME').merge(
+      'GOOSE_HOME' => (work / 'cache').to_s, 'TMPDIR' => scratch.to_s
+    )
     cli = if ARGV.length == 1
             Pathname.new(ARGV[0]).expand_path
           else
@@ -128,15 +134,24 @@ def main
     assert(rows(output, 'NOT RUN').empty?, 'unexpected NOT RUN rows', output)
 
     clone = work / 'injected'
-    copy_tree(REPO, clone, ignore_names: %w[.git goosetest_generated cache .DS_Store])
-    identity = 'integration/self_host_test.goose::self_host_integration_test::test_generated_identity'
+    copy_tree(REPO, clone,
+              ignore_names: %w[.git .DS_Store build .goosetest_runner.goose
+                               .goosetest_runner.build .goosetest_runner.tmp])
+    identity = "#{TARGET}::integration/self_host_test.goose::" \
+               'self_host_integration_test::test_generated_identity'
     relative, offset = expected.fetch(identity)
     target = clone / relative
     source = target.read_text
     opening = source.index('{', offset)
     source = source[0..opening] + "\n    outer.fail(\"external failure injection\");" + source[(opening + 1)..]
     target.write_text(source)
-    failed = run_fixture([cli, 'test', '--project', clone,
+    # The clone is its own runtime package. A CLI inside it resolves the runtime to the clone
+    # instead of the checkout beside the original executable, which would collide with the
+    # clone's own goosetest facade.
+    clone_cli = clone / 'build/goosetest'
+    clone_cli.parent.mkpath
+    FileUtils.install(cli.to_s, clone_cli.to_s, mode: 0o755)
+    failed = run_fixture([clone_cli, 'test', '--project', clone,
                           '--compile-timeout-seconds', '600',
                           '--run-timeout-seconds', '600'], env, 1)
     assert_equal([identity], rows(failed, 'FAIL'), 'injected failure inventory')

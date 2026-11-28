@@ -32,7 +32,10 @@ Dir.mktmpdir('goosetest-silly-adoption-') do |temporary|
   work = Pathname.new(temporary).realpath
   assert(work != repo && !work.to_s.start_with?("#{repo}/"),
          'consumer workspace must be outside the checkout')
-  env = environment('GOOSE_HOME' => (work / 'cache').to_s)
+  cache = work / 'workspace'
+  env = environment('GOOSE_HOME' => (work / 'cache').to_s,
+                    'GOOSETEST_CACHE' => cache.to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
 
   # Run the original standalone source unchanged, assembled from the exact
   # production and test snapshots recorded above.
@@ -79,10 +82,11 @@ Dir.mktmpdir('goosetest-silly-adoption-') do |temporary|
   (work / 'goosetest').symlink_to(repo)
   config = {
     'version' => 1,
+    # The unchanged source closure imports the package's own facade by name.
+    'packages' => { 'silly' => '.' },
     'targets' => [
       {
         'name' => 'core',
-        'entry' => 'goosetest_core.goose',
         'tests' => [
           { 'path' => 'tests/request', 'kind' => 'unit' },
           { 'path' => 'tests/http', 'kind' => 'unit' }
@@ -91,9 +95,9 @@ Dir.mktmpdir('goosetest-silly-adoption-') do |temporary|
       },
       {
         'name' => 'optional_native',
-        'entry' => 'goosetest_optional_native.goose',
         'tests' => [{ 'path' => 'tests/optional', 'kind' => 'unit' }],
-        'mirror' => { 'policy' => 'off', 'pairs' => [] }
+        'mirror' => { 'policy' => 'off', 'pairs' => [] },
+        'build' => 'goosetest_optional_native.build'
       }
     ]
   }
@@ -120,7 +124,8 @@ Dir.mktmpdir('goosetest-silly-adoption-') do |temporary|
   end
 
   # The intentionally unavailable native dependency is outside core's build closure.
-  assert(!(project / 'goosetest_generated/optional_native/tests').exist?)
+  assert(!(cache / Digest::SHA256.hexdigest(project.realpath.to_s) /
+           'optional_native/tests').exist?, 'unavailable native dependency compiled')
   optional = run_fixture([cli, 'test', '--project', project, '--target', 'optional_native'],
                          work, env, 2)
   assert_includes(optional.stderr, 'compilation for target optional_native'.b)

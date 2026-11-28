@@ -1,3 +1,0 @@
-import goosetest from "../goosetest";
-import goosetest_generated.runner;
-fn main() { exit(goosetest_generated::run_all()); }

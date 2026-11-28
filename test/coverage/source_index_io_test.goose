@@ -11,7 +11,7 @@ import test_support.filesystem;
 import test_support.selfhost;
 
 fn test_build_reads_listed_files(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let first = "namespace alpha;\nfn one() {}\n";
     let second = "namespace beta;\nfn two() {}\n";

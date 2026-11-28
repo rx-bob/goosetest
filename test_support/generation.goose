@@ -43,9 +43,9 @@ fn generate(output: generation::Output&, manifest: discovery::Manifest&, audit: 
 fn default_completion(manifest: discovery::Manifest&) -> u8[>..] {
     let target = discovery::manifest_text(manifest, manifest.target_name);
     if target.len == 0 {
-        return "goosetest_generated/completion";
+        return "/workspace/completion";
     }
-    return str("goosetest_generated/", target, "/completion");
+    return str("/workspace/", target, "/completion");
 }
 
 // One case section ends where the next case section or the shared epilogue begins.

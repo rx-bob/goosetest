@@ -1,153 +1,202 @@
 # frozen_string_literal: true
 
-# Compile generated consumers without rewriting authored package roots or sidecars.
+# Independent single-buffer runner checks. The generator must emit exactly one sentinel-first
+# source file, merge project packages with target > top-level > main.goose precedence, and
+# never leave a module tree in the project.
 
 require_relative '../support'
 
-generator = Pathname.new(ARGV.fetch(0)).expand_path
+cli = Pathname.new(ARGV.fetch(0)).expand_path
 repo = Pathname.new(__dir__).parent.parent.parent
 
-def call_fixture(generator, args, cwd, environment, status = 0)
-  result = run_capture(args, chdir: cwd, env: environment, timeout: 120)
-  assert(result.status == status, 'unexpected status',
-         [args, result.stdout, result.stderr])
-  result.stdout
+RUNNER = '.goosetest_runner.goose'
+SIDECAR = '.goosetest_runner.build'
+SENTINEL = "// goosetest:ephemeral-v1\n".b
+
+def make_package(root, namespace, value)
+  root.mkdir(parents: true)
+  (root / "#{namespace}.goose").write_text(
+    "namespace #{namespace};\nfn value() -> i64 { return #{value}; }\n"
+  )
 end
 
-def snapshot(directory)
-  recursive_paths(directory, '**/*').select(&:file?).each_with_object({}) do |path, result|
-    result[path.relative_path_from(Pathname.new(directory)).to_s] = path.read_bytes
+def write_test(root, assertions)
+  (root / 'test').mkdir(parents: true)
+  body = assertions.map { |line| "    #{line}" }.join("\n")
+  (root / 'test/a_test.goose').write_text(
+    "namespace a_test;\nimport goosetest;\nimport alpha;\nimport beta;\n\n" \
+    "fn test_merged(t: goosetest::Test&) {\n#{body}\n}\n"
+  )
+end
+
+def project_files(root)
+  names = recursive_paths(root).reject { |path| path == root }.map do |path|
+    path.relative_path_from(root).to_s
   end
+  # The coverage report is the one documented project write.
+  names.reject { |name| name == 'coverage' || name.start_with?('coverage/') }.sort
 end
 
-def generate(generator, project, env, repo)
-  destination = project / 'goosetest_generated'
-  destination.rmtree if destination.exist?
-  call_fixture(generator, [generator, project, destination], project.parent, env)
-  check_generated_style(destination, repo, max_line_length: 120)
-  second = project.parent / 'second-generation'
-  second.rmtree if second.exist?
-  call_fixture(generator, [generator, project, second], project.parent, env)
-  assert_equal(snapshot(destination), snapshot(second), 'generation is not deterministic')
-end
-
-def build_run(project, work, env, name, status = 0)
-  binary = work / name
-  run_checked(['goose', 'build', '--debug', project / 'goosetest_root.goose', '-o', binary],
-              chdir: work, env: env, timeout: 120)
-  run_capture([binary], chdir: work, env: env, timeout: 120).tap do |result|
-    assert(result.status == status, 'unexpected status', [name, result.status, result.stdout, result.stderr])
-  end.stdout.force_encoding('UTF-8')
-end
-
-def literal(data)
-  '"' + data.bytes.map { |byte| format('\\x%02X', byte) }.join + '"'
+def added_files(root, baseline)
+  project_files(root) - baseline
 end
 
 Dir.mktmpdir('goosetest-generation-') do |temporary|
   work = Pathname.new(temporary).realpath
-  env = environment('GOOSE_HOME' => (work / 'cache').to_s)
-  project = work / 'consumer with spaces'
-  copy_tree(repo / 'examples/basic', project)
-  (work / 'package').symlink_to(repo)
-  root = project / 'goosetest_root.goose'
-  root.write_text(
-    "// Authored once.\nimport goosetest from \"../package\";\n" \
-    "import addon from \"../native library\";\n\nimport goosetest_generated.runner;\n\n" \
-    "fn main() {\n    exit(goosetest_generated::run_all());\n}\n"
-  )
-  addon = work / 'native library'
-  (addon / 'native').mkdir(parents: true)
-  (addon / 'addon.goose').write_text(
-    "namespace addon;\nextern \"addon_value\" fn value() -> i32;\n"
-  )
-  (addon / 'addon.build').write_text('c_sources = ["native/addon_value.c"];' + "\n")
-  (addon / 'native/addon_value.c').write_text(
-    "#include <stdint.h>\nint32_t addon_value(void) { return 40; }\n"
-  )
-  (project / 'native').mkdir
-  (project / 'native/root_value.c').write_text(
-    "#include <stdint.h>\nint32_t root_value(void) { return 2; }\n"
-  )
-  sidecar = project / 'goosetest_root.build'
-  sidecar.write_text('c_sources = ["native/root_value.c"];' + "\n")
-  authored = [root.read_bytes, sidecar.read_bytes, snapshot(addon)]
-  generate(generator, project, env, repo)
-  output = build_run(project, work, env, 'basic')
-  assert_equal(4, output.scan('PASS ').length, 'basic passing rows')
-  assert_includes(output, 'Cases: 4 passed')
+  env = environment('GOOSE_HOME' => (work / 'cache').to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s,
+                    'GOOSETEST_CACHE' => (work / 'workspace').to_s)
 
-  # New valid source/unit pair and integration suite: no root or registration edits.
-  (project / 'src/native.goose').write_text(
-    "namespace native_source;\nimport addon;\n" \
-    "extern \"root_value\" fn root_value() -> i32;\n" \
-    "fn value() -> i32 { return addon::value() + root_value(); }\n"
-  )
-  (project / 'test/native_test.goose').write_text(
-    "namespace native_test;\nimport goosetest;\nimport src.native;\n" \
-    'fn test_native(t: goosetest::Test&) { t.assert_eq(42, native_source::value()); }'
-  )
-  (project / 'integration').mkdir(parents: true)
-  label = "quote\" slash\\ newline\n nul\0 utf8\xC3\xA9".b
-  (project / 'integration/label_test.goose').write_text(
-    "namespace label_test;\nimport goosetest;\n" \
-    "// @DisplayName(#{literal(label)})\nfn test_label(t: goosetest::Test&) {\n" \
-    "    let identity = t.results.cases[t.current_case].identity;\n" \
-    "    t.assert_eq(#{literal(label)}, " \
-    "goosetest::metadata_text(t.results, identity.display_name));\n}\n"
-  )
-  File.open((project / 'integration/label_test.goose').to_s, 'a') do |stream|
-    stream.write("// @DisplayName(#{literal("\x01".b * 1024)})\n" \
-                 "fn test_long_label(t: goosetest::Test&) {\n" \
-                 "    let identity = t.results.cases[t.current_case].identity;\n" \
-                 "    let label = goosetest::metadata_text(t.results, identity.display_name);\n" \
-                 "    t.assert_eq(1024, label.len);\n" \
-                 "    for byte in label { t.assert_eq(1 as u8, byte); }\n}\n")
+  make_package(work / 'packages/alpha-main', 'alpha', 1)
+  make_package(work / 'packages/alpha-top', 'alpha', 2)
+  make_package(work / 'packages/alpha-target', 'alpha', 11)
+  make_package(work / 'packages/beta-main', 'beta', 3)
+  make_package(work / 'packages/beta-top', 'beta', 22)
+
+  keep = lambda do |root, status: 0|
+    result = run_capture([cli, 'test', '--project', root, '--keep-generated'],
+                         chdir: work, env: env, timeout: 300)
+    assert(result.status == status, 'unexpected status',
+           [root.basename.to_s, result.status, result.stdout, result.stderr])
+    result
   end
-  generate(generator, project, env, repo)
-  output = build_run(project, work, env, 'native-and-label')
-  assert_equal(7, output.scan('PASS ').length, 'native passing rows')
-  assert_includes(output, 'Cases: 7 passed')
-  assert_equal(authored, [root.read_bytes, sidecar.read_bytes, snapshot(addon)],
-               'authored sources changed')
 
-  # Hard failure preserves original attribution and still runs later cases once.
-  failed = project / 'test/native_test.goose'
-  failed.write_text(failed.read_text.sub('t.assert_eq(42, native_source::value());',
-                                         't.assert_eq(99, native_source::value()); print("NEVER");'))
-  failed.write_text(failed.read_text.sub('import src.native;',
-                                         "import src.native;\nimport std;"))
-  generate(generator, project, env, repo)
-  output = build_run(project, work, env, 'failure', 1)
-  assert_includes(output, 'FAIL test/native_test.goose::native_test::test_native (test/native_test.goose:5)')
-  assert(output.include?('expected: <99>') && output.include?('actual: <42>') &&
-         !output.include?('NEVER'), 'failure diagnostics')
+  # Target packages beat top-level packages, which beat harvested main.goose declarations.
+  merged = work / 'merged project'
+  write_test(merged, ['t.assert_eq(11, alpha::value());', 't.assert_eq(22, beta::value());'])
+  (merged / 'test_support').mkdir
+  (merged / 'test_support/hooks.goose').write_text(
+    "namespace hooks;\nimport os;\n\n" \
+    "fn prepare() -> bool {\n    return write_file(\"prepared\", \"1\");\n}\n\n" \
+    "fn cleanup() -> bool {\n    return write_file(\"cleaned\", \"1\");\n}\n"
+  )
+  (merged / 'main.goose').write_text(
+    "import alpha from \"../packages/alpha-main\";\n" \
+    "import beta from \"../packages/beta-main\";\n"
+  )
+  (merged / 'native').mkdir
+  (merged / 'native/marker.c').write_text("int gt_marker(void) { return 0; }\n")
+  (merged / 'linked.build').write_text('c_sources = ["native/marker.c"];' + "\n")
+  (merged / 'goosetest.json').write_text(json_dump(
+    'version' => 1,
+    'packages' => { 'alpha' => '../packages/alpha-top', 'beta' => '../packages/beta-top' },
+    'targets' => [{
+      'name' => 'merged',
+      'tests' => [{ 'path' => 'test', 'kind' => 'unit' }],
+      'packages' => { 'alpha' => '../packages/alpha-target' },
+      'build' => 'linked.build',
+      'setup' => 'test_support.hooks::prepare',
+      'teardown' => 'test_support.hooks::cleanup'
+    }]
+  ))
+  baseline = project_files(merged)
+  first = keep.call(merged)
+  runner = merged / RUNNER
+  sidecar = merged / SIDECAR
+  source = runner.read_bytes
+  assert_equal(SENTINEL, source[0, SENTINEL.bytesize], 'runner is not sentinel first')
+  assert_includes(first.stderr, "#{merged}/#{RUNNER}".b)
+  lines = source.force_encoding('UTF-8').lines
+  packages = lines.select { |line| line.start_with?('import alpha', 'import beta', 'import goosetest') }
+                  .map(&:chomp)
+  assert_equal(3, packages.length, "unexpected package imports: #{packages.inspect}")
+  assert_equal('import alpha from "../packages/alpha-target";', packages[0],
+               'target packages must override top-level packages')
+  assert_equal('import beta from "../packages/beta-top";', packages[1],
+               'top-level packages must override main.goose')
+  assert(packages[2].start_with?('import goosetest from "'), 'missing runtime import', packages[2])
+  assert_equal(packages.sort, packages, 'package imports are not sorted')
+  assert_equal(packages.uniq, packages, 'package imports are not deduplicated')
+  hooks = lines.select { |line| line.start_with?('import test_support.hooks') }
+  assert_equal(1, hooks.length, "hook module imported more than once: #{hooks.inspect}")
+  assert_equal(['import test_support.hooks;'], hooks.map(&:chomp))
+  assert_equal(1, lines.count { |line| line.start_with?('import test.a_test') },
+               'test module imported more than once')
+  main = lines[lines.index("fn main() {\n")..].join
+  assert_includes(main, 'hooks::prepare()')
+  assert_includes(main, 'hooks::cleanup()')
+  assert_includes(main, 'exit(status);')
+  assert(sidecar.file?, 'configured build sidecar was not mirrored')
+  assert_equal(SENTINEL, sidecar.read_bytes[0, SENTINEL.bytesize], 'sidecar lost the sentinel')
+  assert_includes(sidecar.read_bytes, 'native/marker.c')
+  assert_equal([RUNNER, SIDECAR, 'cleaned', 'prepared'].sort, added_files(merged, baseline).sort,
+               'generation added project files beyond the pair and hook markers')
+  assert((merged / 'prepared').file? && (merged / 'cleaned').file?, 'hooks did not run')
 
-  # Large fixture forces two dispatch levels; limits/verify.rb checks the original per-root/module caps.
-  large = work / 'large project'
-  (large / 'src').mkdir(parents: true)
-  (large / 'test').mkdir
-  (large / 'goosetest_root.goose').write_bytes(root.read_bytes)
-  expected = []
-  7.times do |mod|
-    (large / "src/m#{mod}.goose").write_text("namespace source_#{mod};\n")
-    body = "namespace tests_#{mod};\nimport goosetest;\nimport std;\n"
-    50.times do |test_case|
-      name = "test_#{test_case}"
-      body += "fn #{name}(t: goosetest::Test&) { print(\"VISIT #{mod}:#{test_case}\"); " \
-              "t.assert_true(true); }\n"
-      expected << "VISIT #{mod}:#{test_case}"
-    end
-    (large / "test/m#{mod}_test.goose").write_text(body)
+  # Identical inputs produce byte-identical output, including the out-of-tree completion path.
+  keep.call(merged)
+  assert_equal(source, (merged / RUNNER).read_bytes, 'generation is not deterministic')
+
+  # main.build is mirrored when no target build is configured, and main.goose supplies packages.
+  legacy = work / 'legacy project'
+  (legacy / 'src').mkdir(parents: true)
+  (legacy / 'src/a.goose').write_text("namespace a;\n")
+  write_test(legacy, ['t.assert_eq(1, alpha::value());', 't.assert_eq(3, beta::value());'])
+  (legacy / 'main.goose').write_text(
+    "import alpha from \"../packages/alpha-main\";\n" \
+    "import beta from \"../packages/beta-main\";\n"
+  )
+  (legacy / 'native').mkdir
+  (legacy / 'native/mirror.c').write_text("int gt_mirror(void) { return 0; }\n")
+  (legacy / 'main.build').write_text('c_sources = ["native/mirror.c"];' + "\n")
+  baseline = project_files(legacy)
+  keep.call(legacy)
+  legacy_source = (legacy / RUNNER).read_text
+  assert_includes(legacy_source, 'import alpha from "../packages/alpha-main";')
+  assert_includes(legacy_source, 'import beta from "../packages/beta-main";')
+  legacy_sidecar = legacy / SIDECAR
+  assert(legacy_sidecar.file?, 'main.build was not mirrored')
+  assert_equal(SENTINEL, legacy_sidecar.read_bytes[0, SENTINEL.bytesize],
+               'main.build lost the sentinel')
+  assert_includes(legacy_sidecar.read_text, 'native/mirror.c')
+  assert_equal([RUNNER, SIDECAR].sort, added_files(legacy, baseline).sort,
+               'main.build run added unexpected files')
+
+  # A project with no main.goose and no config resolves the runtime from the environment.
+  bare = work / 'bare project'
+  (bare / 'src').mkdir(parents: true)
+  (bare / 'src/a.goose').write_text("namespace a;\n")
+  (bare / 'test').mkdir
+  (bare / 'test/a_test.goose').write_text(
+    "namespace a_test;\nimport goosetest;\n" \
+    'fn test_one(t: goosetest::Test&) { t.assert_true(true); }'
+  )
+  baseline = project_files(bare)
+  keep.call(bare)
+  bare_source = (bare / RUNNER).read_bytes
+  assert_equal(SENTINEL, bare_source[0, SENTINEL.bytesize], 'bare runner is not sentinel first')
+  assert_includes(bare_source, 'import goosetest from "')
+  assert(!bare_source.include?('from "../packages'), 'bare project invented package imports')
+  assert(!(bare / SIDECAR).exist?, 'bare project staged a build sidecar')
+  assert_equal([RUNNER], added_files(bare, baseline), 'bare run added unexpected files')
+
+  # A normal run (no --keep-generated) leaves nothing behind in any project.
+  [merged, legacy, bare].each do |root|
+    result = run_capture([cli, 'test', '--project', root], chdir: work, env: env, timeout: 300)
+    assert(result.status.zero?, 'clean run failed', [root.basename.to_s, result.stderr])
+    assert(!(root / RUNNER).exist? && !(root / SIDECAR).exist?, 'clean run left the pair behind')
   end
-  generate(generator, large, env, repo)
-  assert((large / 'goosetest_generated/dispatch_1_0.goose').exist?)
-  output = build_run(large, work, env, 'large')
-  assert_equal(expected, output.lines.map(&:chomp).select { |line| line.start_with?('VISIT ') },
-               'dispatch visit order')
-  assert_equal(350, output.scan('PASS ').length, 'large passing rows')
-  assert_includes(output, 'Cases: 350 passed')
-  assert_equal(authored, [root.read_bytes, sidecar.read_bytes, snapshot(addon)],
-               'authored sources changed after large run')
+
+  # The direct generator oracle proves single-file output and a deterministic size overflow.
+  oracle = work / 'generation-oracle'
+  run_checked(['goose', 'build', '--debug', repo / 'test_support/oracles/generation_test.goose',
+               '-o', oracle], chdir: work, env: env, timeout: 300)
+  first_dest = work / 'first-generation'
+  second_dest = work / 'second-generation'
+  [first_dest, second_dest].each do |destination|
+    run_checked([oracle, legacy, destination], chdir: work, env: env, timeout: 120)
+  end
+  oracle_runner = first_dest / 'runner.goose'
+  assert_equal(['runner.goose'], first_dest.children.map { |path| path.basename.to_s },
+               "oracle emitted more than one module: #{first_dest.children.map(&:to_s)}")
+  assert_equal(oracle_runner.read_bytes, (second_dest / 'runner.goose').read_bytes,
+               'oracle output is not deterministic')
+  assert_equal(SENTINEL, oracle_runner.read_bytes[0, SENTINEL.bytesize],
+               'oracle output is not sentinel first')
+  tiny_dest = work / 'tiny-generation'
+  tiny = run_capture([oracle, legacy, tiny_dest, 'tiny'], chdir: work, env: env, timeout: 120)
+  assert_equal(2, tiny.status, "tiny budget did not fail: #{[tiny.stdout, tiny.stderr].inspect}")
+  assert_includes(tiny.stdout + tiny.stderr, 'max_source_bytes exceeded'.b)
+  assert(!(tiny_dest / 'runner.goose').exist?, 'overflow wrote a partial runner')
 end
 puts 'generation compile tests passed'

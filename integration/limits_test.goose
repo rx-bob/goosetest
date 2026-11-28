@@ -1,11 +1,10 @@
-// Discovery success cannot turn a truncated generator output into a publishable run.
+// Discovery success cannot turn a truncated generator output into a runnable single buffer.
 namespace limits_integration_test;
 
 import std;
 
 import goosetest;
 import src.discovery.manifest;
-import src.generation.artifacts;
 import src.generation.model;
 import src.generation.runner;
 import test_support.generation;
@@ -29,8 +28,8 @@ fn test_generation_limit_preserves_failure(outer: goosetest::Test&) {
                 assert(generation::status(output) == 2);
                 assert(!output.complete);
                 assert(output.source.len <= 1);
+                assert(output.error.len > 0);
                 assert(find(output.error[..], "max_source_bytes exceeded") >= 0);
-                assert(artifacts::publish(-1, output) == -1);
                 assert(manifest.cases.len == 2);
             }
         }

@@ -13,11 +13,11 @@ Dir.mktmpdir('goosetest-selection-') do |temporary|
   %w[a b].each do |name|
     (project / "src/#{name}.goose").write_text("namespace #{name};\n")
   end
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"#{repo}\";\nimport goosetest_generated.runner;\n" \
-    "import os;\nfn main() { exit(goosetest_generated::run_all()); }\n"
-  )
-  env = environment('GOOSE_HOME' => (project / 'cache').to_s)
+  # No authored root: the runtime package is named explicitly for an out-of-tree project.
+  cache = project / 'cache'
+  env = environment('GOOSE_HOME' => (project / 'goose_home').to_s,
+                    'GOOSETEST_CACHE' => cache.to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
   a = <<~GOOSE
     // Selected cases keep per-case and suite cleanup boundaries.
     namespace a_test;
@@ -146,7 +146,7 @@ Dir.mktmpdir('goosetest-selection-') do |temporary|
     result = run_case.call('test', ['--filter', selected], 2, 'compilation'.b)
     assert(events.call(result).empty?)
     assert_includes(result.stderr, new.split('(')[0].b) if new.start_with?('unknown_')
-    assert(!(project / 'goosetest_generated/tests').exist?)
+    assert(!(cache / Digest::SHA256.hexdigest(project.realpath.to_s) / 'default/tests').exist?)
   end
 
   write_case.call
@@ -203,7 +203,14 @@ Dir.mktmpdir('goosetest-selection-') do |temporary|
                   'Cases: 2 passed, 0 failed, 1 skipped, 0 errors, 1 not run; 1 filtered'.b)
   assert_includes(result.stdout, '[suite cleanup]'.b)
 
-  generated = project / 'goosetest_generated'
-  check_generated_style(generated, repo)
+  # The retained single buffer is the only generated source; it must satisfy the same style
+  # budget the retired multi-file tree did.
+  kept = run_case.call('test', ['--keep-generated'], 1)
+  assert_includes(kept.stderr, '.goosetest_runner.goose'.b)
+  style_root = project / 'generated-style'
+  style_root.mkdir
+  copy_file(project / '.goosetest_runner.goose', style_root / '.goosetest_runner.goose')
+  check_generated_style(style_root, repo)
+  (project / '.goosetest_runner.goose').unlink
 end
 puts 'selection and fail-fast process tests passed'

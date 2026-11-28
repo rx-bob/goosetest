@@ -69,7 +69,7 @@ fn test_clang_detection(outer: goosetest::Test&) {
     assert(selected.capabilities.profiles);
     assert(selected.capabilities.exports_json);
 
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let compiler = fake_compiler(scratch[..], "fake-clang",
         "Apple clang version 17.0.0 (clang-1700.0.13.5)", "");
@@ -91,7 +91,7 @@ fn test_apple_gcc_alias(outer: goosetest::Test&) {
     apple.append("Thread model: posix\n");
     assert(coverage::classify_version(apple[..]) == coverage::Backend.Llvm);
 
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let compiler = fake_compiler(scratch[..], "gcc",
         "Apple clang version 17.0.0 (clang-1700.0.13.5)", "");
@@ -123,7 +123,7 @@ fn test_gnu_gcc_detection(outer: goosetest::Test&) {
     assert(coverage::select(coverage::Backend.Gcov, "optimized").accuracy
         == coverage::Accuracy.Approximate);
 
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let compiler = fake_compiler(scratch[..], "gcc-16",
         "gcc-16 (Homebrew GCC 16.2.0) 16.2.0\\nCopyright (C) 2026 Free Software Foundation, Inc.",
@@ -160,7 +160,7 @@ fn test_unsupported(outer: goosetest::Test&) {
     assert(coverage::failure_text(coverage::ProbeStatus.Ready) == "");
     assert(coverage::failure_text(coverage::ProbeStatus.Unprobed) == "");
 
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     var body: u8[>..] = [];
     body.append("#!/bin/sh\n");
@@ -200,7 +200,7 @@ fn test_toolchain_variants(outer: goosetest::Test&) {
 }
 
 fn test_probe_failures(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let no_scratch = coverage::detect("goose", project[..], "", limits());
     assert(no_scratch.status == coverage::ProbeStatus.MissingCompiler);
@@ -219,7 +219,7 @@ fn test_probe_failures(outer: goosetest::Test&) {
 }
 
 fn test_spaced_compiler(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let directory = str(scratch, "/tool dir");
     assert(make_dir(directory[..]));
@@ -234,7 +234,7 @@ fn test_spaced_compiler(outer: goosetest::Test&) {
 }
 
 fn test_bounded_capture(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let compiler = fake_compiler(scratch[..], "clang",
         "Apple clang version 17.0.0 (clang-1700.0.13.5)", "");
@@ -253,7 +253,7 @@ fn test_bounded_capture(outer: goosetest::Test&) {
 }
 
 fn test_probe_deadline(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let goose = str(scratch, "/hanging-goose");
     executable(goose[..], "#!/bin/sh\nsleep 30\n");
@@ -269,7 +269,7 @@ fn test_probe_deadline(outer: goosetest::Test&) {
 }
 
 fn test_probe_cancellation(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     let goose = str(scratch, "/cancelling-goose");
     executable(goose[..], "#!/bin/sh\nkill -INT $PPID\nsleep 30\n");
@@ -281,7 +281,7 @@ fn test_probe_cancellation(outer: goosetest::Test&) {
 }
 
 fn test_detection_probed_once(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let path = filesystem_support::project(scratch, "p");
     let counter = str(scratch, "/probes.txt");
     assert(write_file(counter, ""));
@@ -325,7 +325,7 @@ fn test_detection_probed_once(outer: goosetest::Test&) {
 }
 
 fn test_disabled_prepare_skips_probe(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let path = filesystem_support::project(scratch, "p");
     let counter = str(scratch, "/probes.txt");
     assert(write_file(counter, ""));
@@ -383,7 +383,7 @@ fn unsupported_completion(project: const u8[:], strict: bool) -> i32 {
 }
 
 fn test_unsupported_status_policy(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let lenient_project = filesystem_support::project(scratch, "lenient");
     assert(unsupported_completion(lenient_project[..], false) == 0);
     let strict_project = filesystem_support::project(scratch, "strict");

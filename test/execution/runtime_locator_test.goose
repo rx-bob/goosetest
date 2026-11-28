@@ -67,7 +67,7 @@ fn rejected(request: runtime_locator::Request) -> u8[>..] {
 }
 
 fn test_precedence(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let declared = make_package(scratch, "declared");
     let environment = make_package(scratch, "environment");
     let checkout = make_package(scratch, "checkout");
@@ -104,7 +104,7 @@ fn test_precedence(outer: goosetest::Test&) {
 // A declared source may be absolute, relative to the project, or spelled through `..` the way
 // an example project pins the checkout it lives in. Trailing slashes never reach the caller.
 fn test_declared_forms(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let package = make_package(scratch, "runtime");
     assert(resolve_directory(runtime_locator::Request {
             declared: str(package, "/"),
@@ -135,7 +135,7 @@ fn test_declared_forms(outer: goosetest::Test&) {
 // A pin never falls back: a stale declaration or override fails instead of silently running a
 // different installation, while an empty value means the step is unset.
 fn test_pinned_failures(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let checkout = make_package(scratch, "checkout");
     let missing = str(scratch, "/missing");
     let declared = rejected(runtime_locator::Request {
@@ -164,7 +164,7 @@ fn test_pinned_failures(outer: goosetest::Test&) {
 // Neither the bundled sibling nor a checkout candidate counts without the module files, and a
 // linked package directory is refused rather than followed.
 fn test_candidate_validation(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let prefix = str(scratch, "/prefix");
     assert(make_dir(prefix));
     assert(make_dir(str(prefix, "/bin")));
@@ -215,7 +215,7 @@ fn test_candidate_validation(outer: goosetest::Test&) {
 
 // The walk starts at the executable's own directory and stops at the nearest usable checkout.
 fn test_checkout_search(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let tree = str(scratch, "/tree");
     assert(make_dir(tree));
     assert(write_file(str(tree, "/goosetest.goose"), "// facade\n"));
@@ -241,7 +241,7 @@ fn test_checkout_search(outer: goosetest::Test&) {
 }
 
 fn test_missing_diagnostic(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let diagnostic = rejected(runtime_locator::Request {
             executable: str(scratch, "/bin/goosetest"),
             workdir: scratch,
@@ -263,7 +263,7 @@ fn test_executable_path(outer: goosetest::Test&) {
     assert(file_exists(path));
     // An empty request reads that native path: the search then finds a checkout above this
     // binary (the generated tree inside the repository) or falls back to the working directory.
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let checkout = make_package(scratch, "checkout");
     var directory: u8[>..] = [];
     var diagnostic: u8[>..] = [];
@@ -279,7 +279,7 @@ fn test_executable_path(outer: goosetest::Test&) {
 // modules are installed into a fresh prefix and then compiled as an imported package.
 fn test_packaged_install(outer: goosetest::Test&) {
     let checkout = checkout_root();
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let sandbox = str(scratch, "/checkout");
     assert(prepare_checkout(checkout, sandbox));
     let prefix = str(scratch, "/prefix");

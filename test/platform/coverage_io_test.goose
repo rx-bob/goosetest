@@ -16,7 +16,7 @@ fn matches(path: u8[:], expected: u8[:]) -> bool {
 }
 
 fn test_path_guards(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     assert(coverage_io::write(root, "../escape.json", "report\n") < 0);
     assert(coverage_io::write(root, "coverage/../../escape.json", "report\n") < 0);
     assert(coverage_io::write(root, "", "report\n") < 0);
@@ -32,7 +32,7 @@ fn test_path_guards(outer: goosetest::Test&) {
 }
 
 fn test_output_limit(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     var data: u8[>..] = [];
     for index in 0..8388609 {
         data.push(0);

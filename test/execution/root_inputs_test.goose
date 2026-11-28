@@ -29,7 +29,7 @@ fn test_hook_split(outer: goosetest::Test&) {
 }
 
 fn test_merge_precedence(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "zero_root_inputs");
+    let root = filesystem_support::project(selfhost::scratch(outer), "zero_root_inputs");
     filesystem_support::directory(root, "test");
     filesystem_support::write(root, "test/a_test.goose", "namespace a_test;\n");
     filesystem_support::write(root, "main.goose", str(

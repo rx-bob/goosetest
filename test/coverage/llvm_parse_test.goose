@@ -8,7 +8,7 @@ import src.coverage.llvm_parse;
 import test_support.selfhost;
 
 fn test_malformed_export(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = str(root, "/malformed.json");
     assert(write_file(path, "{\"data\":[{\"functions\":[{\"name\":\"broken\"}]}]}"));
     var spans: coverage::SymbolSpan[>..] = [];
@@ -28,7 +28,7 @@ fn test_malformed_export(outer: goosetest::Test&) {
 }
 
 fn test_export_limit(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = str(root, "/large.json");
     assert(write_file(path, "{\"functions\":[]}"));
     var spans: coverage::SymbolSpan[>..] = [];

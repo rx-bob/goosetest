@@ -12,11 +12,9 @@ Dir.mktmpdir('goosetest-values-') do |temporary|
   (project / 'src').mkdir
   (project / 'test').mkdir
   (project / 'src/value.goose').write_text("namespace value;\n")
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"#{repo}\";\nimport goosetest_generated.runner;\n" \
-    "import os;\nfn main() { exit(goosetest_generated::run_all()); }\n"
-  )
-  env = environment('GOOSE_HOME' => (project / 'cache').to_s)
+  # No authored root: the runtime package is named explicitly for an out-of-tree project.
+  env = environment('GOOSE_HOME' => (project / 'cache').to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
 
   run_case = lambda do |body, status, expected|
     (project / 'test/value_test.goose').write_text(

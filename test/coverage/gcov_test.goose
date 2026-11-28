@@ -130,7 +130,7 @@ fn test_strip_computation(outer: goosetest::Test&) {
 }
 
 fn test_profile_scan_budget(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let profiles = str(root, "/profiles");
     assert(make_dir(profiles));
     assert(make_dir(str(profiles, "/sub")));
@@ -199,7 +199,7 @@ fn test_profile_scan_budget(outer: goosetest::Test&) {
 }
 
 fn test_stale_cleanup(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     filesystem_support::directory(project, "goosetest_generated");
     filesystem_support::directory(project, "goosetest_generated/coverage");
@@ -261,7 +261,7 @@ fn fake_tool(root: const u8[:], name: const u8[:], text: const u8[:]) -> u8[>..]
 }
 
 fn test_gcov_tool_resolution(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let limits = process::Limits {
         deadline_ms: 5000,
         grace_ms: 100,
@@ -297,7 +297,7 @@ fn test_gcov_tool_resolution(outer: goosetest::Test&) {
 }
 
 fn test_gcov_resolver_branches(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let limits = process::Limits {
         deadline_ms: 5000,
         grace_ms: 100,
@@ -369,7 +369,7 @@ fn parse_fixture(root: const u8[:], text: const u8[:]) -> u8[>..] {
 }
 
 fn test_parse_function_records(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = parse_fixture(root[..], str(
         "{\"format_version\": \"2\", \"files\": [{\"file\": \"tests.c\", ",
         "\"functions\": [{\"name\": \"called_g6\", \"execution_count\": 6}, ",
@@ -392,7 +392,7 @@ fn test_parse_function_records(outer: goosetest::Test&) {
 }
 
 fn test_old_format(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let path = parse_fixture(root[..], str(
         "{\"format_version\": \"1\", \"files\": [{\"file\": \"tests.c\", ",
         "\"functions\": [{\"name\": \"called_g6\", \"execution_count\": 6}]}]}"));
@@ -411,7 +411,7 @@ fn test_old_format(outer: goosetest::Test&) {
 }
 
 fn test_malformed_json(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let truncated = parse_fixture(root[..], str(
         "{\"format_version\": \"2\", \"files\": [{\"file\": \"tests.c\", \"functions\": ["));
     var spans: coverage::GcovSymbolSpan[>..] = [];

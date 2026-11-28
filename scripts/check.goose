@@ -1,4 +1,4 @@
-// Materialize current generated consumers before checking all shipping Goose files.
+// Run the ephemeral pipeline on every shipping consumer before checking all Goose files.
 
 import goosetest from "..";
 
@@ -38,7 +38,7 @@ fn main() {
     }
     var checked: i64 = 0;
     var valid = style_check::root_sources(checked);
-    for directory in["src", "test", "integration", "test_support", "examples", "scripts", "goosetest_generated"] {
+    for directory in["src", "test", "integration", "test_support", "examples", "scripts"] {
         if !style_check::directory(directory, true, 0, checked) {
             valid = false;
         }
@@ -47,5 +47,5 @@ fn main() {
         write_stderr("Shipping source checks failed or no files were checked.\n");
         exit(2);
     }
-    write_stdout(str("Style checked ", checked, " Goose files, including generated consumers.\n"));
+    write_stdout(str("Style checked ", checked, " Goose files across the shipping project.\n"));
 }

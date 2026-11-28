@@ -17,7 +17,7 @@ import test_support.selfhost;
 import test_support.syntax;
 
 fn test_goosefmt_adoption_manifest(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "consumer");
     materialize(project);
     filesystem_support::with_inventory() {

@@ -150,7 +150,7 @@ fn test_golden_report(outer: goosetest::Test&) {
     assert(code_ok);
     assert(code == "ambiguous_function");
 
-    let root_path = selfhost_support::scratch(outer);
+    let root_path = selfhost::scratch(outer);
     let report_path = str(root_path, "/coverage/goose.json");
     assert(coverage_io::write(root_path, "coverage/goose.json", output) == 0);
     var written: u8[>..] = [];
@@ -213,7 +213,7 @@ fn test_percent_formatting(outer: goosetest::Test&) {
 }
 
 fn test_atomic_overwrite(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     filesystem_support::write(root, "keep.txt", "keep\n");
     let path = str(root, "/coverage/goose.json");
     assert(coverage_io::write(root, "coverage/goose.json", "first report\n") == 0);
@@ -230,7 +230,7 @@ fn test_atomic_overwrite(outer: goosetest::Test&) {
 }
 
 fn test_reject_symlink_target(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     filesystem_support::write(root, "real.json", "original\n");
     assert(filesystem_support::symlink(str(root, "/real.json"), str(root, "/link.json")) == 0);
     assert(coverage_io::write(root, "link.json", "replacement\n") < 0);

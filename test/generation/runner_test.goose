@@ -68,7 +68,7 @@ fn test_single_file_preamble_and_identity(outer: goosetest::Test&) {
                 assert(find(source, "import test.example_test;\n") >= 0);
                 assert(find(source, "fn gt_case_0(t: goosetest::Test&) {") >= 0);
                 assert(find(source, "text.append(\"core::test/example_test.goose\")") >= 0);
-                assert(find(source, "goosetest_generated/core/completion") >= 0);
+                assert(find(source, "/workspace/core/completion") >= 0);
                 assert(find(source, "reporting::report(results, 1)") >= 0);
                 assert(find(source, "fn gt_run_all() -> i32 {") >= 0);
                 assert(find(source, "fn main() {") >= 0);

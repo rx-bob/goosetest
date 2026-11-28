@@ -110,7 +110,6 @@ Dir.mktmpdir('goosetest-configured-') do |temporary|
   FixtureSupport.assert(ephemeral_clean(good), 'ephemeral runner left behind')
   FixtureSupport.assert((ws / 'core/tests').file?, 'cached binary missing')
   FixtureSupport.assert_equal("1\n", (ws / 'core/completion').read_text, 'completion record')
-  FixtureSupport.assert(!(good / 'goosetest_generated').exist?, 'generated tree created')
   FixtureSupport.assert(!(good / '.goosetest_runner.goose').exist?, 'runner left behind')
 
   # A repeated run refreshes the cached completion record and keeps the project unchanged.

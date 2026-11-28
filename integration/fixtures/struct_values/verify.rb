@@ -11,10 +11,6 @@ Dir.mktmpdir('goosetest-struct-') do |temporary|
   project = Pathname.new(temporary)
   (project / 'src').mkdir
   (project / 'test').mkdir
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"#{repo}\";\nimport goosetest_generated.runner;\n" \
-    "import os;\nfn main() { exit(goosetest_generated::run_all()); }\n"
-  )
   (project / 'src/permissions.goose').write_text(<<~GOOSE)
     // Representative comparable permission result.
     namespace permissions;
@@ -34,7 +30,9 @@ Dir.mktmpdir('goosetest-struct-') do |temporary|
     }
   GOOSE
 
-  env = environment('GOOSE_HOME' => (project / 'cache').to_s)
+  # No authored root: the runtime package is named explicitly for an out-of-tree project.
+  env = environment('GOOSE_HOME' => (project / 'cache').to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
 
   run_case = lambda do |allowed, reason, status|
     (project / 'test/permissions_test.goose').write_text(<<~GOOSE.gsub('ALLOWED', allowed).gsub('REASON', reason))

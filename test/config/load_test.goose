@@ -13,7 +13,7 @@ import test_support.filesystem;
 import test_support.selfhost;
 
 fn test_missing_config_keeps_legacy_mode(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "legacy");
+    let root = filesystem_support::project(selfhost::scratch(outer), "legacy");
     var text: u8[>..] = [];
     var targets: config::Target[>..] = [];
     var roots: config::TestRoot[>..] = [];
@@ -27,7 +27,7 @@ fn test_missing_config_keeps_legacy_mode(outer: goosetest::Test&) {
 }
 
 fn test_cli_rejects_config_before_discovery(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "cli_bad_config");
+    let root = filesystem_support::project(selfhost::scratch(outer), "cli_bad_config");
     filesystem_support::write(root, "goosetest.json", "{\"version\":1,\"targets\":[],\"testRoots\":[]}");
     var project: u8[>..] = [];
     var options = arguments::new_options(project);
@@ -37,7 +37,7 @@ fn test_cli_rejects_config_before_discovery(outer: goosetest::Test&) {
 }
 
 fn test_cli_does_not_fall_back_for_valid_config(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "cli_valid_config");
+    let root = filesystem_support::project(selfhost::scratch(outer), "cli_valid_config");
     filesystem_support::write(
         root,
         "goosetest.json",
@@ -51,7 +51,7 @@ fn test_cli_does_not_fall_back_for_valid_config(outer: goosetest::Test&) {
 }
 
 fn test_example_and_optional_defaults(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "configured");
+    let root = filesystem_support::project(selfhost::scratch(outer), "configured");
     filesystem_support::write(root, "goosetest.json", "{\"version\":1,\"packages\":{\"goosetest\":\"../goosetest\"},\"targets\":[{\"name\":\"core\",\"tests\":[{\"path\":\"tests/request\",\"kind\":\"unit\"}],\"packages\":{\"support\":\"test_support\"},\"build\":\"goosetest_root.build\",\"setup\":\"test_support.selfhost::prepare\",\"teardown\":\"test_support.selfhost::cleanup\",\"exclude\":[\"tests/request/rejections/\",\"tests/request/example_test.goose\"],\"mirror\":{\"policy\":\"off\",\"pairs\":[]}}]}");
     var text: u8[>..] = [];
     var targets: config::Target[>..] = [];
@@ -77,7 +77,7 @@ fn test_example_and_optional_defaults(outer: goosetest::Test&) {
 }
 
 fn test_project_ancestor_with_spaces(outer: goosetest::Test&) {
-    let parent = str(selfhost_support::scratch(outer), "/ancestor with spaces");
+    let parent = str(selfhost::scratch(outer), "/ancestor with spaces");
     assert(make_dir(parent));
     let root = filesystem_support::project(parent, "project");
     filesystem_support::write(root, "goosetest.json",
@@ -86,7 +86,7 @@ fn test_project_ancestor_with_spaces(outer: goosetest::Test&) {
 }
 
 fn test_reject_duplicate_unknown_and_wrong_type(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     reject(scratch, "duplicate", "{\"version\":1,\"version\":1,\"targets\":[]}", "duplicate JSON object key");
     reject(scratch, "unknown", "{\"version\":1,\"targets\":[],\"testRoots\":[]}", "unknown top-level field");
     reject(scratch, "wrong_type", "{\"version\":true,\"targets\":[]}", "unsupported configuration version");
@@ -117,7 +117,7 @@ fn test_reject_duplicate_unknown_and_wrong_type(outer: goosetest::Test&) {
 }
 
 fn test_reject_paths_and_hooks(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     reject(scratch, "traversal",
         "{\"version\":1,\"targets\":[{\"name\":\"core\",\"build\":\"../root.build\",\"tests\":[{\"path\":\"tests\",\"kind\":\"unit\"}]}]}",
         "invalid project-relative build path");
@@ -137,7 +137,7 @@ fn test_reject_paths_and_hooks(outer: goosetest::Test&) {
 }
 
 fn test_package_merge_precedence(outer: goosetest::Test&) {
-    let root = filesystem_support::project(selfhost_support::scratch(outer), "packages");
+    let root = filesystem_support::project(selfhost::scratch(outer), "packages");
     filesystem_support::write(root, "goosetest.json",
         str("{\"version\":1,\"packages\":{\"goosetest\":\"../goosetest\",\"shared\":\"src/shared\"},",
         "\"targets\":[{\"name\":\"core\",\"packages\":{\"shared\":\"target_shadow\",\"extra\":\"src/extra\"},",
@@ -196,7 +196,7 @@ fn test_path_and_name_limits(outer: goosetest::Test&) {
 }
 
 fn test_collection_limits(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     assert(load_status(scratch, "targets_exact", limit_document(64, 1, 0, 0)) == 0);
     assert(load_status(scratch, "targets_over", limit_document(65, 1, 0, 0)) == 2);
     assert(load_status(scratch, "roots_exact", limit_document(1, 64, 0, 0)) == 0);
@@ -212,7 +212,7 @@ fn test_collection_limits(outer: goosetest::Test&) {
 }
 
 fn test_configuration_byte_limit(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let document = limit_document(1, 1, 0, 0);
     var exact: u8[>..] = [];
     exact.append(document);

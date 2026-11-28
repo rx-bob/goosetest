@@ -73,7 +73,7 @@ fn count_line(text: const u8[:], expected: const u8[:]) -> i64 {
 // entry, no root facade and no generated tree.
 fn fixture(outer: goosetest::Test&, name: const u8[:], tests: const u8[:],
     source: const u8[:]) -> u8[>..] {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let root = str(scratch, "/", name);
     assert(make_dir(root));
     assert(make_dir(str(root, "/runtime")));
@@ -150,7 +150,7 @@ fn clean_project(project: const u8[:]) -> bool {
     if file_exists(str(project, "/", SIDECAR)) {
         return false;
     }
-    return !is_dir(str(project, "/goosetest_generated"));
+    return !file_exists(str(project, "/.goosetest_runner.tmp"));
 }
 
 fn configured(project: const u8[:], build: const u8[:]) {

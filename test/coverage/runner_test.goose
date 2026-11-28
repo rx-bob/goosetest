@@ -55,7 +55,7 @@ fn add_synthetic(collector: coverage::Collector&) {
 }
 
 fn test_default_writes_report(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>
@@ -73,7 +73,7 @@ fn test_default_writes_report(outer: goosetest::Test&) {
 }
 
 fn test_no_coverage_skips(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     filesystem_support::directory(project, "coverage");
     filesystem_support::write(project, "coverage/goose.json", "old report");
@@ -102,7 +102,7 @@ fn test_summary_line(outer: goosetest::Test&) {
 }
 
 fn test_output_override(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "custom/nested/report.json", false, true) {
         collector =>
@@ -122,7 +122,7 @@ fn test_output_override(outer: goosetest::Test&) {
 }
 
 fn test_non_strict_status(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>
@@ -154,7 +154,7 @@ fn test_non_strict_status(outer: goosetest::Test&) {
 }
 
 fn test_strict_status(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/goose.json", true, true) {
         collector =>
@@ -243,7 +243,7 @@ fn add_target(collector: coverage::Collector&, target: const u8[:], entry: const
 // Two configured targets compile their own entry main plus one shared function. The union
 // keeps both mains because they live in different files, and sums the shared function.
 fn test_two_target_union(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>
@@ -272,7 +272,7 @@ fn test_two_target_union(outer: goosetest::Test&) {
 // A target excluded by selection never reaches the collector, so it contributes no files,
 // no functions, and no target record.
 fn test_unselected_target_absent(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>
@@ -336,7 +336,7 @@ fn test_source_date_epoch(outer: goosetest::Test&) {
 // The same inputs and fixed epoch must render byte-identical JSON even when the targets
 // are added in a different order.
 fn test_deterministic_rendering(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/first.json", false, true, 1700000000) {
         first =>
@@ -360,7 +360,7 @@ fn test_deterministic_rendering(outer: goosetest::Test&) {
 
 // A filtered or non-all-suite run records the literal selection and the filtered flag.
 fn test_filtered_flags(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/filtered.json", false, true, -1, "::test_first", "unit",
         true, false) {
@@ -389,7 +389,7 @@ fn test_filtered_flags(outer: goosetest::Test&) {
 
 // Fail-fast skips later targets: they stay out of targets[] but the run is not complete.
 fn test_fail_fast_incomplete(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/completed.json", false, true, -1, "", "all", false, true) {
         collector =>
@@ -441,7 +441,7 @@ fn add_partial(collector: coverage::Collector&, target: const u8[:], entry: cons
 // A crash, deadline, or cancellation keeps the profiles already written and marks the
 // target partial with a deterministic error instead of dropping its hits.
 fn test_partial_after_crash(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/partial.json", false, true) {
         collector =>
@@ -481,7 +481,7 @@ fn test_partial_after_crash(outer: goosetest::Test&) {
 // An enabled run with no provider data replaces any previous report with an explicit
 // incomplete zero-function document, so a stale success cannot look current.
 fn test_no_data_not_stale(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     filesystem_support::directory(project, "coverage");
     filesystem_support::write(project, "coverage/goose.json",
@@ -510,7 +510,7 @@ fn test_no_data_not_stale(outer: goosetest::Test&) {
 // and the literal selection flags. The CLI uses this for preflight aborts so a stale success
 // cannot look current.
 fn test_preflight_abort_document(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     filesystem_support::directory(project, "coverage");
     filesystem_support::write(project, "coverage/goose.json", "{\"stale-marker\":true}\n");
@@ -560,7 +560,7 @@ fn test_cache_partition(outer: goosetest::Test&) {
 // has_target is the guard that keeps a pre-coverage failure record from duplicating a
 // record the target already produced.
 fn test_has_target(outer: goosetest::Test&) {
-    let scratch = selfhost_support::scratch(outer);
+    let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
     with_collector(project[..], "coverage/goose.json", false, true) {
         collector =>

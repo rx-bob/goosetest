@@ -20,14 +20,6 @@ def suite(namespace, function, assertion = 't.assert_true(true);')
     "fn #{function}(t: goosetest::Test&) { #{assertion} }\n"
 end
 
-def write_entry(path, target)
-  (path / "goosetest_#{target}.goose").write_text(
-    "import goosetest from \"../goosetest\";\n" \
-    "import goosetest_generated.#{target}.runner;\n" \
-    "fn main() { exit(goosetest_generated::run_all()); }\n"
-  )
-end
-
 def artifact_snapshot(directory)
   recursive_paths(directory, '**/*').select(&:file?).each_with_object({}) do |path, result|
     result[path.relative_path_from(Pathname.new(directory)).to_s] =
@@ -40,15 +32,19 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   project = work / 'consumer'
   project.mkdir
   (work / 'goosetest').symlink_to(repo)
-  env = environment('GOOSE_HOME' => (work / 'cache').to_s)
+  cache = work / 'workspace'
+  env = environment('GOOSE_HOME' => (work / 'goose_home').to_s,
+                    'GOOSETEST_CACHE' => cache.to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
+  workspace = lambda { |root| cache / Digest::SHA256.hexdigest(root.realpath.to_s) }
   config = {
     'version' => 1,
     'targets' => [
-      { 'name' => 'http', 'entry' => 'goosetest_http.goose',
+      { 'name' => 'http',
         'tests' => [{ 'path' => 'tests/http', 'kind' => 'integration' }] },
-      { 'name' => 'database', 'entry' => 'missing_database_entry.goose',
+      { 'name' => 'database',
         'tests' => [{ 'path' => 'tests/database', 'kind' => 'integration' }] },
-      { 'name' => 'core', 'entry' => 'goosetest_core.goose',
+      { 'name' => 'core',
         'tests' => [{ 'path' => 'tests/core', 'kind' => 'unit' }] }
     ]
   }
@@ -57,10 +53,7 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   (project / 'tests/http').mkdir(parents: true)
   (project / 'tests/core/path_test.goose').write_text(suite('shared_test', 'test_route'))
   (project / 'tests/http/path_test.goose').write_text(suite('shared_test', 'test_route'))
-  write_entry(project, 'core')
-  write_entry(project, 'http')
-
-  # Selected inventory ignores the absent database entry and root.
+  # Selected inventory ignores the unselected database root.
   core = run_fixture(cli, ['list', '--project', project, '--target', 'core'], work, env)
   assert(core.stdout.start_with?('unit  core::tests/core/path_test.goose::shared_test::test_route'.b))
   assert(!core.stdout.include?('database::'.b))
@@ -81,20 +74,18 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   assert(both_run.stdout.index('PASS core::'.b) < both_run.stdout.index('PASS http::'.b),
          'target execution ordering')
 
-  # Invalid unselected suites and missing entry files stay outside core preflight.
+  # Invalid unselected suites stay outside core preflight.
   (project / 'tests/database').mkdir(parents: true)
   (project / 'tests/database/bad_test.goose').write_text('namespace broken; fn test_bad(')
   run_fixture(cli, ['test', '--project', project, '--target', 'core'], work, env, 0,
               '1 passed'.b)
-  assert(!(project / 'goosetest_generated/database/tests').exist?)
+  assert(!(workspace.call(project) / 'database/tests').exist?)
 
   # A selected invalid suite prevents every selected listing and all builds.
-  (project / 'goosetest_generated').rmtree
   invalid_selected = run_fixture(cli, ['list', '--project', project, '--target', 'core',
                                        '--target', 'database'], work, env, 2,
                                  'tests/database'.b)
   assert(!invalid_selected.stdout.include?('core::'.b))
-  assert(!(project / 'goosetest_generated').exist?)
 
   compiler_called = work / 'compiler-called'
   compiler_spy = work / 'compiler-spy'
@@ -110,18 +101,12 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
    ['--target', 'all', '--target', 'core']].each do |selectors|
     failed = run_fixture(cli, ['test', '--project', project, '--compiler', compiler_spy,
                                *selectors], work, env, 2, 'target'.b)
-    assert(!(project / 'goosetest_generated').exist?)
+    assert(!(workspace.call(project) / 'database/tests').exist?)
     assert(!compiler_called.exist?)
     assert(!failed.stdout.include?('PASS'.b))
   end
 
   # Make database valid but unmatched; core alone matches the filter and builds once.
-  config['targets'][1]['entry'] = 'goosetest_database.goose'
-  (project / 'goosetest_database.goose').write_text(
-    "import goosetest from \"../goosetest\";\n" \
-    "import goosetest_generated.database.runner;\n" \
-    "fn main() { exit(goosetest_generated::run_all()); }\n"
-  )
   (project / 'tests/database/bad_test.goose').write_text(
     "namespace database_test;\nimport goosetest;\n" \
     "// @Disabled(\"external database is not installed\")\n" \
@@ -146,12 +131,12 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
          filtered.stdout.index('TARGET database: selection excluded'.b),
          'selection exclusion ordering')
   assert_includes(filtered.stdout, 'TARGET database PROFILE debug: selection excluded'.b)
-  assert((project / 'goosetest_generated/core/tests').file?)
-  assert(!(project / 'goosetest_generated/database/tests').exist?)
+  assert((workspace.call(project) / 'core/tests').file?)
+  assert(!(workspace.call(project) / 'database/tests').exist?)
 
   zero = run_fixture(cli, ['test', '--project', project, '--target', 'database',
                            '--filter', 'no_match'], work, env, 2, 'matched zero cases'.b)
-  assert(!(project / 'goosetest_generated/database/tests').exist?)
+  assert(!(workspace.call(project) / 'database/tests').exist?)
   disabled = run_fixture(cli, ['test', '--project', project, '--target', 'database',
                                '--filter', '::test_database'], work, env, 0, '1 skipped'.b)
   assert_includes(disabled.stdout,
@@ -203,19 +188,14 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   config = {
     'version' => 1,
     'targets' => [
-      { 'name' => 'core', 'entry' => 'goosetest_core.goose',
+      { 'name' => 'core', 'build' => 'goosetest_core.build',
         'tests' => [{ 'path' => 'tests/core', 'kind' => 'unit' }] },
-      { 'name' => 'database', 'entry' => 'goosetest_database.goose',
+      { 'name' => 'database', 'build' => 'goosetest_database.build',
         'tests' => [{ 'path' => 'tests/database', 'kind' => 'integration' }] }
     ]
   }
   (native_project / 'goosetest.json').write_text(json_dump(config))
   [[core_dir, 'core'], [database_dir, 'database']].each do |target_dir, target|
-    (native_project / "goosetest_#{target}.goose").write_text(
-      "import goosetest from \"../goosetest\";\n" \
-      "import goosetest_generated.#{target}.runner;\n" \
-      "fn main() { exit(goosetest_generated::run_all()); }\n"
-    )
     (native_project / "src/#{target}/production.goose").write_text(
       "namespace production;\n" \
       "extern \"shared_target_value\" fn native_value() -> i64;\n" \
@@ -247,27 +227,25 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
     "namespace native_test;\nimport goosetest;\nimport src.database.production;\n" \
     'fn test_native_value(t: goosetest::Test&) { t.assert_eq(29, production::value()); }' + "\n"
   )
-  core_entry_before = (native_project / 'goosetest_core.goose').read_bytes
   core_sidecar_before = core_sidecar.read_bytes
-  database_entry_before = (native_project / 'goosetest_database.goose').read_bytes
   unavailable_sidecar_before = database_sidecar.read_bytes
   core_native_before = (core_dir / 'native/shared_symbol.c').read_bytes
   database_native_before = (database_dir / 'native/shared_symbol.c').read_bytes
   run_fixture(cli, ['test', '--project', native_project, '--target', 'core'], work, env,
               0, '1 passed'.b)
-  core_artifacts = native_project / 'goosetest_generated/core'
+  core_artifacts = workspace.call(native_project) / 'core'
   core_snapshot = artifact_snapshot(core_artifacts)
   unavailable = run_fixture(cli, ['test', '--project', native_project, '--target', 'database'],
                             work, env, 2, 'compilation for target database'.b)
   assert(!unavailable.stdout.include?('core::'.b))
   assert_equal(core_snapshot, artifact_snapshot(core_artifacts), 'core artifacts changed')
-  assert(!(native_project / 'goosetest_generated/database/completion').exist?)
+  assert(!(workspace.call(native_project) / 'database/completion').exist?)
   assert_equal(unavailable_sidecar_before, database_sidecar.read_bytes, 'database sidecar changed')
 
   optional_library.write_text("int database_library_value(void) { return 29; }\n")
   run_fixture(cli, ['test', '--project', native_project, '--target', 'database'], work, env,
               0, '1 passed'.b)
-  database_artifacts = native_project / 'goosetest_generated/database'
+  database_artifacts = workspace.call(native_project) / 'database'
   database_snapshot = artifact_snapshot(database_artifacts)
   assert_equal(core_snapshot, artifact_snapshot(core_artifacts), 'core artifacts changed')
   run_fixture(cli, ['test', '--project', native_project, '--target', 'core'], work, env,
@@ -276,11 +254,7 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
                'database artifacts changed')
   assert((core_artifacts / 'tests').file?)
   assert_equal("0\n".b, (core_artifacts / 'completion').read_bytes, 'core completion')
-  assert_equal(core_entry_before, (native_project / 'goosetest_core.goose').read_bytes,
-               'core entry changed')
   assert_equal(core_sidecar_before, core_sidecar.read_bytes, 'core sidecar changed')
-  assert_equal(database_entry_before, (native_project / 'goosetest_database.goose').read_bytes,
-               'database entry changed')
   assert_equal(unavailable_sidecar_before, database_sidecar.read_bytes,
                'database sidecar changed again')
   assert_equal(database_native_before, (database_dir / 'native/shared_symbol.c').read_bytes,
@@ -296,13 +270,14 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   result_config = { 'version' => 1, 'targets' => [] }
   result_names.each do |name|
     (results_project / "tests/#{name}").mkdir(parents: true)
-    write_entry(results_project, name)
     result_config['targets'] << {
       'name' => name,
-      'entry' => "goosetest_#{name}.goose",
       'tests' => [{ 'path' => "tests/#{name}", 'kind' => 'unit' }]
     }
   end
+  # Only the http target links native code, so only it can fail to compile.
+  result_config['targets'].find { |target| target['name'] == 'http' }['build'] =
+    'goosetest_http.build'
   (results_project / 'goosetest.json').write_text(json_dump(result_config))
   (results_project / 'tests/core/core_test.goose').write_text(
     suite('core_test', 'test_failure', 't.fail("intentional core failure");')
@@ -324,7 +299,8 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   compiler_spy.write_text(<<~RUBY)
     #!#{ruby_executable}
     log = #{invocation_log.to_s.dump}
-    File.open(log, 'a') { |stream| stream.write(File.basename(ARGV[1]) + "\\n") }
+    output = ARGV[ARGV.index('-o') + 1]
+    File.open(log, 'a') { |stream| stream.write(File.basename(File.dirname(output)) + "\\n") }
     exec('goose', *ARGV)
   RUBY
   compiler_spy.chmod(0o755)
@@ -336,14 +312,13 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   assert_includes(default_run.stdout, 'TARGET database PROFILE debug: passed (status 0)'.b)
   assert_includes(default_run.stdout, 'TARGET http PROFILE debug: incomplete (status 2)'.b)
   assert_includes(default_run.stdout, 'TARGET tail PROFILE debug: passed (status 0)'.b)
-  assert_equal(%w[goosetest_core.goose goosetest_database.goose goosetest_http.goose
-                  goosetest_tail.goose], invocation_log.read_text.lines.map(&:chomp),
+  assert_equal(%w[core database http tail], invocation_log.read_text.lines.map(&:chomp),
                'default compiler invocations')
 
   invocation_log.unlink
   fail_fast = run_fixture(cli, ['test', '--project', results_project, '--compiler', compiler_spy,
                                 '--fail-fast'], work, env, 1, 'Aggregate status: 1'.b)
-  assert_equal(['goosetest_core.goose'], invocation_log.read_text.lines.map(&:chomp),
+  assert_equal(['core'], invocation_log.read_text.lines.map(&:chomp),
                'fail-fast compiler invocations')
   assert_includes(fail_fast.stdout, 'TARGET database PROFILE debug: NOT RUN'.b)
   assert_includes(fail_fast.stdout, 'TARGET http PROFILE debug: NOT RUN'.b)
@@ -353,8 +328,8 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   compile_then_pass = run_fixture(cli, ['test', '--project', results_project, '--compiler',
                                         compiler_spy, '--target', 'http', '--target', 'tail'],
                                   work, env, 2, 'Aggregate status: 2'.b)
-  assert_equal(%w[goosetest_http.goose goosetest_tail.goose],
-               invocation_log.read_text.lines.map(&:chomp), 'compile-failure invocations')
+  assert_equal(%w[http tail], invocation_log.read_text.lines.map(&:chomp),
+               'compile-failure invocations')
   assert_includes(compile_then_pass.stdout, 'TARGET tail PROFILE debug: passed (status 0)'.b)
 
   # Each target gets a fresh child and native globals, including after abort().
@@ -366,11 +341,10 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   copy_file(fixture, isolation / 'process_fixture.c')
   isolation_names.each do |name|
     (isolation / "tests/#{name}").mkdir(parents: true)
-    write_entry(isolation, name)
     (isolation / "goosetest_#{name}.build").write_text('c_sources = ["process_fixture.c"];' + "\n")
     isolation_config['targets'] << {
       'name' => name,
-      'entry' => "goosetest_#{name}.goose",
+      'build' => "goosetest_#{name}.build",
       'tests' => [{ 'path' => "tests/#{name}", 'kind' => 'unit' }]
     }
     body = case name
@@ -401,53 +375,36 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   assert(observations.read_text.lines.length == 3, 'fail-fast native observations')
   assert_includes(fatal_fail_fast.stdout, 'TARGET tail PROFILE debug: NOT RUN'.b)
 
-  # Stale success is reset before explicit exit(0)/exit(1), and malformed
-  # completion evidence is rejected even when the generated runner passed.
+  # A stale success can never be reported twice: the cached binary and completion record are
+  # reset before compiling, so a target that stops generating evidence fails closed.
   evidence = work / 'completion evidence'
   evidence.mkdir
   (evidence / 'tests/case').mkdir(parents: true)
-  write_entry(evidence, 'evidence')
   (evidence / 'tests/case/evidence_test.goose').write_text(
     suite('evidence_test', 'test_valid_completion')
   )
   (evidence / 'goosetest.json').write_text(json_dump(
     'version' => 1,
     'targets' => [{
-      'name' => 'evidence', 'entry' => 'goosetest_evidence.goose',
+      'name' => 'evidence',
       'tests' => [{ 'path' => 'tests/case', 'kind' => 'unit' }]
     }]
   ))
+  evidence_workspace = workspace.call(evidence) / 'evidence'
   run_fixture(cli, ['test', '--project', evidence], work, env, 0,
               'TARGET evidence PROFILE debug: passed (status 0)'.b)
-  assert_equal("0\n".b, (evidence / 'goosetest_generated/evidence/completion').read_bytes,
-               'evidence completion')
-  evidence_entry = evidence / 'goosetest_evidence.goose'
-  [0, 1].each do |code|
-    evidence_entry.write_text("fn main() { exit(#{code}); }\n")
-    early_exit = run_fixture(cli, ['test', '--project', evidence], work, env, 2,
-                             'completion record'.b)
-    assert_includes(early_exit.stdout, 'TARGET evidence PROFILE debug: incomplete (status 2)'.b)
-    assert(!early_exit.stdout.include?('TARGET evidence PROFILE debug: passed'.b))
-    assert(!(evidence / 'goosetest_generated/evidence/completion').exist?)
-  end
+  assert_equal("0\n".b, (evidence_workspace / 'completion').read_bytes, 'evidence completion')
+  assert((evidence_workspace / 'tests').file?, 'evidence binary missing')
 
-  evidence_entry.write_text(
-    "import goosetest from \"../goosetest\";\n" \
-    "import goosetest_generated.evidence.runner;\n" \
-    "extern \"goosetest_fixture_corrupt_completion\" fn corrupt_completion();\n" \
-    "fn main() { let status = goosetest_generated::run_all(); " \
-    "corrupt_completion(); exit(status); }\n"
+  (evidence / 'tests/case/evidence_test.goose').write_text(
+    "namespace evidence_test;\nimport goosetest;\nimport absent.evidence;\n" \
+    'fn test_valid_completion(t: goosetest::Test&) { t.assert_true(true); }' + "\n"
   )
-  (evidence / 'process_fixture.c').write_bytes(fixture.read_bytes)
-  (evidence / 'goosetest_evidence.build').write_text('c_sources = ["process_fixture.c"];' + "\n")
-  malformed_env = env.merge(
-    'GOOSETEST_COMPLETION_PATH' => (evidence / 'goosetest_generated/evidence/completion').to_s
-  )
-  malformed = run_fixture(cli, ['test', '--project', evidence], work, malformed_env, 2,
-                          'completion record'.b)
-  assert_includes(malformed.stdout, 'TARGET evidence PROFILE debug: incomplete (status 2)'.b)
-  assert_equal("bad\n".b, (evidence / 'goosetest_generated/evidence/completion').read_bytes,
-               'malformed completion retained')
+  broken = run_fixture(cli, ['test', '--project', evidence], work, env, 2, 'compilation'.b)
+  assert_includes(broken.stdout, 'TARGET evidence PROFILE debug: incomplete (status 2)'.b)
+  assert(!broken.stdout.include?('TARGET evidence PROFILE debug: passed'.b))
+  assert(!(evidence_workspace / 'completion').exist?, 'stale completion record survived')
+  assert(!(evidence_workspace / 'tests').exist?, 'stale binary survived')
 
   # A run deadline must release a descendant-owned listening socket before
   # the next target begins and default mode must continue to that target.
@@ -457,13 +414,12 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   timeout_config = { 'version' => 1, 'targets' => [] }
   %w[alpha beta].each do |name|
     (timeout_project / "tests/#{name}").mkdir(parents: true)
-    write_entry(timeout_project, name)
     (timeout_project / "goosetest_#{name}.build").write_text(
       'c_sources = ["process_fixture.c"];' + "\n"
     )
     timeout_config['targets'] << {
       'name' => name,
-      'entry' => "goosetest_#{name}.goose",
+      'build' => "goosetest_#{name}.build",
       'tests' => [{ 'path' => "tests/#{name}", 'kind' => 'unit' }]
     }
   end
@@ -493,18 +449,18 @@ Dir.mktmpdir('goosetest-targets-') do |temporary|
   cancel_config = { 'version' => 1, 'targets' => [] }
   %w[alpha beta gamma].each do |name|
     (cancel_project / "tests/#{name}").mkdir(parents: true)
-    write_entry(cancel_project, name)
     cancel_config['targets'] << {
       'name' => name,
-      'entry' => "goosetest_#{name}.goose",
       'tests' => [{ 'path' => "tests/#{name}", 'kind' => 'unit' }]
     }
   end
-  (cancel_project / 'goosetest.json').write_text(json_dump(cancel_config))
   (cancel_project / 'tests/alpha/alpha_test.goose').write_text(
     suite('alpha_test', 'test_before_cancel')
   )
   (cancel_project / 'goosetest_beta.build').write_text('c_sources = ["process_fixture.c"];' + "\n")
+  # Only the cancelled target links native code.
+  cancel_config['targets'][1]['build'] = 'goosetest_beta.build'
+  (cancel_project / 'goosetest.json').write_text(json_dump(cancel_config))
   (cancel_project / 'tests/beta/beta_test.goose').write_text(
     "namespace beta_test;\nimport goosetest;\n" \
     "extern \"goosetest_fixture_socket_wait\" fn socket_wait();\n" \

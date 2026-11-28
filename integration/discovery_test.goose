@@ -15,7 +15,7 @@ import test_support.selfhost;
 import test_support.syntax;
 
 fn test_project(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = filesystem_support::project(root, "valid");
     for name in["a", "a0"] {
         filesystem_support::write(project, str("src/", name, ".goose"), "namespace production;");
@@ -25,7 +25,7 @@ fn test_project(outer: goosetest::Test&) {
     filesystem_support::directory(project, "integration");
     filesystem_support::write(project, "integration/cross_test.goose",
         "namespace cross; import src.a; import src.a0; fn test_cross(t: goosetest::Test&) {}");
-    for name in["test_support", "goosetest_generated", "native"] {
+    for name in["test_support", "build", "native"] {
         filesystem_support::directory(project, name);
         filesystem_support::write(project, str(name, "/ignored.goose"), "deliberately invalid");
     }
@@ -74,7 +74,7 @@ fn check_valid(project: u8[:]) {
 }
 
 fn test_empty_suites(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     for kind in["unit", "integration"] {
         let project = filesystem_support::project(root, kind);
         var path = str("test/empty_test.goose");
@@ -103,7 +103,7 @@ fn test_empty_suites(outer: goosetest::Test&) {
 }
 
 fn test_original_poc(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = filesystem_support::project(root, "original_poc");
     filesystem_support::directory(project, "src/workspaces");
     filesystem_support::write(project, "src/workspaces/archive.goose", "namespace archive;");
@@ -137,7 +137,7 @@ fn test_original_poc(outer: goosetest::Test&) {
 }
 
 fn test_no_cases(outer: goosetest::Test&) {
-    let root = selfhost_support::scratch(outer);
+    let root = selfhost::scratch(outer);
     let project = filesystem_support::project(root, "no_cases");
     filesystem_support::with_inventory() {
         inventory =>

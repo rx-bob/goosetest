@@ -45,12 +45,12 @@ Dir.mktmpdir('goosetest-disabled-') do |temporary|
   (project / 'src').mkdir
   (project / 'test').mkdir
   (project / 'src/disabled.goose').write_text("namespace disabled;\n")
-  (project / 'goosetest_root.goose').write_text(
-    "import goosetest from \"#{repo}\";\nimport goosetest_generated.runner;\n" \
-    "import os;\nfn main() { exit(goosetest_generated::run_all()); }\n"
-  )
   test = project / 'test/disabled_test.goose'
-  env = environment('GOOSE_HOME' => (project / 'cache').to_s)
+  # No authored root: the runtime package and workspace cache are named explicitly.
+  cache = project / 'workspace'
+  env = environment('GOOSE_HOME' => (project / 'goose_home').to_s,
+                    'GOOSETEST_CACHE' => cache.to_s,
+                    'GOOSETEST_RUNTIME' => repo.to_s)
   label = "same \"label\"\\\n\0\x1b\xC3\xA9".b
   reason = "pending \"); print(\"INJECTED\"); //\n\0\x1B\\".b
   template = <<~GOOSE
@@ -85,7 +85,17 @@ Dir.mktmpdir('goosetest-disabled-') do |temporary|
     output.lines.map(&:chomp).select { |line| line.start_with?('EVENT ') }
   end
 
-  style = -> { check_generated_style(project / 'goosetest_generated', repo) }
+  runner_path = project / '.goosetest_runner.goose'
+  style = lambda do
+    keep = run_capture([cli, 'test', '--project', project, '--keep-generated'], env: env,
+                       timeout: 120)
+    assert(runner_path.exist?, 'keep-generated did not retain the runner', keep.stderr)
+    style_root = project / 'generated-style'
+    style_root.mkdir(parents: true)
+    copy_file(runner_path, style_root / '.goosetest_runner.goose')
+    check_generated_style(style_root, repo)
+    runner_path.unlink
+  end
 
   out, = run_case.call(template, 0)
   assert_equal([], events.call(out), 'disabled suite ran lifecycle code')
@@ -151,7 +161,8 @@ Dir.mktmpdir('goosetest-disabled-') do |temporary|
     out, err = run_case.call(source, 2)
     assert(err.include?('compilation'.b), "missing compilation diagnostic for #{name}", [out, err])
     assert(events.call(out).empty?, "disabled code executed for #{name}", out)
-    assert(!(project / 'goosetest_generated/tests').exist?, "artifacts for #{name}")
+    assert(!(cache / Digest::SHA256.hexdigest(project.realpath.to_s) / 'default/tests').exist?,
+           "cached binary for #{name}")
   end
 
   ['@Disabled("")', '@Tag("tag")', '@RepeatedTest(2)', '@Future("unsupported")'].each do |annotation|

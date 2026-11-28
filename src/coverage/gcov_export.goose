@@ -313,7 +313,8 @@ fn gcov_export_objects(input: GcovExportInput, limits: GcovExportLimits,
     }
     var object_limits = limits;
     object_limits.max_cache_dirs = 8;
-    object_limits.max_cache_depth = 0;
+    // Program objects sit beside the binary at <workspace>/<target>/, one level down.
+    object_limits.max_cache_depth = 1;
     object_limits.max_cache_files = limits.max_object_files;
     let object_error = gcov_objects(input.object_root[..], ".gcno", object_storage, object_files,
         object_limits);
