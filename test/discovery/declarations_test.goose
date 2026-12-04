@@ -56,7 +56,7 @@ fn test_namespace_and_fixture_errors(outer: goosetest::Test&) {
 fn test_late_fixture_and_crlf(outer: goosetest::Test&) {
     syntax_support::with_manifest() {
         manifest =>
-        let source = "import goosetest;\r\nnamespace late;\r\ninline\r\nfn test_x(\r\n t: goosetest::Test&,\r\n f: Fixture&,\r\n) {}\r\nstruct Fixture {}";
+        let source = "import goosetest; namespace gt = goosetest;\r\nnamespace late;\r\ninline\r\nfn test_x(\r\n t: gt::Test&,\r\n f: Fixture&,\r\n) {}\r\nstruct Fixture {}";
         syntax_support::parse(manifest, source);
         assert(discovery::manifest_status(manifest) == 0);
         assert(manifest.cases[0].location.line == 4);

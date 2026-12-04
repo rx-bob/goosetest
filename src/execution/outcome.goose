@@ -7,6 +7,7 @@ import std;
 import src.coverage.collector;
 import src.execution.command;
 import src.platform.process;
+
 fn record_stage_failure(collector: coverage::Collector&, target: command::Target, message: const u8[:]) {
     if !collector.config.enabled {
         return;

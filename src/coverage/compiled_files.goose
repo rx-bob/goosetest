@@ -26,7 +26,7 @@ struct CompiledLimits {
 struct CompiledInput {
     project: const u8[:],
     entry: const u8[:],
-    test_roots: const u8[:][:],
+    test_roots: const(const u8[:])[:],
     target: const u8[:] = "",
     configured: bool = false,
 }

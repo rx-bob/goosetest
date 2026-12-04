@@ -3,6 +3,8 @@ indent_width = 4
 final_newline = true
 
 [lint]
+# Test annotations and implementation comments may appear after the file summary.
+file_summary_only = false
 max_line_length = 120
 max_file_lines = 500
 max_function_parameters = 6

@@ -15,6 +15,7 @@ import src.generation.model;
 import src.platform.filesystem;
 import src.platform.process;
 import src.platform.staging;
+
 fn run_locked(options: arguments::Options&, mirror: command::MirrorInputs,
     configuration: config::Configuration&, target_index: i64, target: command::Target,
     collector: coverage::Collector&) -> command::Result {
@@ -51,7 +52,14 @@ fn run_locked(options: arguments::Options&, mirror: command::MirrorInputs,
             continue_allowed: true,
         };
     }
-    return materialize(options, output, target, buffers.main_build[..], collector);
+    var test_roots: const u8[:][>..] = [];
+    if configuration.configured {
+        let selected = configuration.targets[target_index];
+        for i in selected.root_start..selected.root_start + selected.root_count {
+            test_roots.push(config::text_value(configuration, configuration.roots[i].path));
+        }
+    }
+    return materialize(options, output, target, buffers.main_build[..], test_roots[..], collector);
 }
 
 // Prepare the target cache directory, open it, and clear stale binary/completion records.
@@ -96,7 +104,7 @@ fn prepare_workspace(options: arguments::Options&, target: command::Target,
 }
 
 fn materialize(options: arguments::Options&, output: generation::Output&, target: command::Target,
-    main_build: const u8[:], collector: coverage::Collector&) -> command::Result {
+    main_build: const u8[:], test_roots: const u8[:][:], collector: coverage::Collector&) -> command::Result {
     let key = command::target_key(target);
     if prepare_workspace(options, target, collector) != 0 {
         return command::Result {
@@ -131,6 +139,8 @@ fn materialize(options: arguments::Options&, output: generation::Output&, target
     if collector.config.enabled {
         plan = coverage::prepare(collector, options, target.workspace, key, command::RUNNER_ENTRY,
             binary_path[..]);
+        plan.runner_imports = output.source[..output.preamble_bytes];
+        plan.test_roots = test_roots;
     }
     return build_and_execute(options, command::Execution {
             target: target,
@@ -387,8 +397,7 @@ fn build_and_execute(options: arguments::Options&, execution: command::Execution
     if options.keep_generated {
         write_stderr(str("keep-generated: ", options.project, "/", command::RUNNER_ENTRY, "\n"));
     } else {
-        // Cleanup runs for success, compile error, timeout, and cancellation alike. It never
-        // masks a more severe build status.
+        // Preserve the build status if cleanup also fails.
         let cleanup = unlink_ephemeral(options, target);
         if cleanup != 0 && status == 0 {
             status = 2;

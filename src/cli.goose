@@ -99,7 +99,7 @@ fn valid_epoch() -> bool {
 
 fn run_project(options: arguments::Options&, configuration: config::Configuration&) -> i32 {
     var selected: i64[>..] = [];
-    if !resolve_targets(options, configuration, selected) {
+    if !targets::resolve_targets(options, configuration, selected) {
         abandon_run(options, configuration.configured);
         incomplete();
         return 2;
@@ -141,7 +141,7 @@ fn run_selected(
     var match_counts: i64[>..] = [];
     var executable_counts: i64[>..] = [];
     for target_index in selected {
-        let target = selected_target(configuration, target_index, "");
+        let target = targets::selected_target(configuration, target_index, "");
         var executable: i64 = 0;
         let count = preflight_target(options, inventory, configuration, target_index, target, executable);
         if count < 0 {
@@ -163,7 +163,7 @@ fn run_selected(
     }
     var status: i32 = 0;
     for target_index in selected {
-        let target = selected_target(configuration, target_index, "");
+        let target = targets::selected_target(configuration, target_index, "");
         let result = render_report_target(options, inventory, RenderInput {
                 target_index: target_index,
                 target: target
@@ -241,7 +241,7 @@ fn execute_targets(
     }
     let completion = coverage::finish_report(collector, status, incomplete_run);
     status = completion.status;
-    print_target_summary(options, configuration, selected, results, status);
+    cli_output::print_target_summary(options, configuration, selected, results, status);
     if collector.config.enabled {
         write_stdout(coverage::summary_line(completion.covered, completion.functions,
             completion.path));
@@ -259,8 +259,8 @@ fn record_missing_targets(configuration: config::Configuration&, selected: i64[:
         if state != targets::State.Incomplete && state != targets::State.Cancelled {
             continue;
         }
-        let target = selected_target(configuration, target_index, "");
-        let label = target_label(target);
+        let target = targets::selected_target(configuration, target_index, "");
+        let label = command::target_label(target);
         if coverage::has_target(collector, label) {
             continue;
         }
@@ -338,12 +338,13 @@ fn run_selected_targets(options: arguments::Options&, configuration: config::Con
     collector: coverage::Collector&) {
     for target_index, offset in execution.selected {
         if execution.match_counts[offset] == 0 {
-            let target = selected_target(configuration, target_index, execution.workspace);
-            write_stdout(str("TARGET ", target_label(target), ": selection excluded; no compiler call\n"));
+            let target = targets::selected_target(configuration, target_index, execution.workspace);
+            write_stdout(str("TARGET ", command::target_label(target), ": selection excluded; no compiler call\n"));
             continue;
         }
-        let target = selected_target(configuration, target_index, execution.workspace);
-        write_stdout(cli_output::target_header(target_label(target), arguments::profile_name(options.profile)));
+        let target = targets::selected_target(configuration, target_index, execution.workspace);
+        write_stdout(cli_output::target_header(command::target_label(target),
+            arguments::profile_name(options.profile)));
         let result = render_target(options, inventory, configuration, RenderInput {
                 target_index: target_index,
                 target: target
@@ -355,89 +356,6 @@ fn run_selected_targets(options: arguments::Options&, configuration: config::Con
             break;
         }
     }
-}
-
-fn print_target_summary(options: arguments::Options&, configuration: config::Configuration&,
-    selected: i64[:], results: targets::Result[:], status: i32) {
-    write_stdout(str("Target summary (profile ", arguments::profile_name(options.profile), "):\n"));
-    for target_index, offset in selected {
-        let target = selected_target(configuration, target_index, "");
-        write_stdout(cli_output::target_summary(target_label(target), arguments::profile_name(options.profile),
-            results[offset]));
-    }
-    write_stdout(cli_output::aggregate_status(status));
-}
-
-fn resolve_targets(options: arguments::Options&, configuration: config::Configuration&, selected: i64[>..]&) -> bool {
-    if !configuration.configured {
-        if options.target_count > 0 {
-            if options.targets != "default\0" {
-                write_stderr("ERROR: target is not configured: default\n");
-                return false;
-            }
-        }
-        selected.push(-1);
-        return true;
-    }
-    if options.target_count == 0 && !options.target_all {
-        for index in 0..configuration.targets.len {
-            selected.push(index);
-        }
-    } else if options.target_all {
-        for index in 0..configuration.targets.len {
-            selected.push(index);
-        }
-    } else {
-        var start: i64 = 0;
-        while start < options.targets.len {
-            var end = start;
-            while end < options.targets.len && options.targets[end] != 0 {
-                end += 1;
-            }
-            let name = options.targets[start..end];
-            var found: i64 = -1;
-            for index in 0..configuration.targets.len {
-                let target = configuration.targets[index];
-                if config::text_value(configuration, target.name) == name {
-                    found = index;
-                    break;
-                }
-            }
-            if found < 0 {
-                write_stderr(str("ERROR: unknown target: ", name, "\n"));
-                return false;
-            }
-            selected.push(found);
-            start = end + 1;
-        }
-    }
-    sort(selected) {
-        a,
-        b => discovery::bytewise_less(
-            config::text_value(configuration, configuration.targets[a].name),
-            config::text_value(configuration, configuration.targets[b].name)
-        )
-    };
-    return true;
-}
-
-// Configured and zero-root targets share one deterministic ephemeral root; the target's
-// workspace path and configured build sidecar are carried in command::Target.
-fn selected_target(configuration: config::Configuration&, target_index: i64,
-    workspace: const u8[:]) -> command::Target {
-    if target_index < 0 {
-        return command::Target {
-            name: "",
-            build: "",
-            workspace: workspace,
-        };
-    }
-    let target = configuration.targets[target_index];
-    return command::Target {
-        name: config::text_value(configuration, target.name),
-        build: config::target_build(configuration, target),
-        workspace: workspace,
-    };
 }
 
 fn preflight_target(
@@ -459,7 +377,7 @@ fn preflight_target(
         return -1;
     }
     if !audit.disabled && discovery::mirror_status(audit) != 0 {
-        report_mirror_errors(inventory, audit);
+        cli_output::report_mirror_errors(inventory, audit);
         incomplete();
         return -1;
     }
@@ -560,7 +478,8 @@ fn render_report_target(
     discovery::set_target_name(manifest, input.target.name);
     discovery::inspect_project(audit, manifest, inventory, input.target_index);
     if options.command == arguments::Command.List {
-        list_cases(manifest, arguments::selection_options(options), options.filter_seen || options.suite_seen);
+        cli_output::list_cases(manifest, arguments::selection_options(options),
+            options.filter_seen || options.suite_seen);
     } else {
         for record in audit.records {
             write_stdout(str(discovery::mirror_record_text(inventory, record), "\n"));
@@ -571,44 +490,6 @@ fn render_report_target(
         status: 0,
         continue_allowed: true,
     };
-}
-
-fn target_label(target: command::Target) -> const u8[:] {
-    if target.name.len == 0 {
-        return "default";
-    }
-    return target.name;
-}
-
-fn report_mirror_errors(inventory: discovery::Inventory&, audit: discovery::MirrorAudit&) {
-    for record in audit.records {
-        if record.kind != discovery::MirrorKind.Matched {
-            write_stderr(str(discovery::mirror_record_text(inventory, record), "\n"));
-        }
-    }
-    write_stderr(cli_output::mirror_summary(audit));
-}
-
-fn list_cases(manifest: discovery::Manifest&, selected: selection::Options, explicit: bool) {
-    for entry in manifest.cases {
-        if !selection::matches(manifest, entry, selected) {
-            continue;
-        }
-        write_stdout(cli_output::case_line(manifest, entry));
-        if entry.has_display {
-            write_stdout(str("      display: ", cli_output::escaped(discovery::manifest_text(manifest,
-                entry.display_name)), "\n"));
-        }
-        if entry.disabled {
-            write_stdout(str("      disabled: ", cli_output::escaped(discovery::manifest_text(manifest,
-                entry.disabled_reason)), "\n"));
-        }
-    }
-    if explicit {
-        write_stdout(cli_output::selection_summary(manifest, selected));
-    } else {
-        write_stdout(cli_output::case_summary(manifest));
-    }
 }
 
 fn incomplete() {

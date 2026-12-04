@@ -47,7 +47,7 @@ fn test_namespace_functions(outer: goosetest::Test&) {
     with_index() {
         buffers =>
         var source: u8[>..] = [];
-        source.append("namespace alpha;\n");
+        source.append("namespace g = demo; namespace alpha; namespace d = demo;\n");
         source.append("import std;\n");
         source.append("fn one() {}\n");
         source.append("fn two(a: i64) -> i64 { return a; }\n");

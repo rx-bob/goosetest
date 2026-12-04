@@ -1,4 +1,4 @@
-// Invalid: this baseline does not search the receiver type's namespace.
+// UFCS finds read_number in the namespace of the receiver type.
 namespace receiver_lookup;
 
 struct Value {

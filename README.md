@@ -7,14 +7,14 @@
 
 ## What is goosetest?
 
-`goosetest` is an assertion library and test runner for [Goose](https://aardappel.github.io/goose/) (`v2026.4`). No manual test registration lists or macros—just write ordinary `test_*` functions and let `goosetest` discover, generate, and run them:
+`goosetest` is an assertion library and test runner for [Goose](https://aardappel.github.io/goose/) (`v2026.5`). No manual test registration lists or macros—just write ordinary `test_*` functions and let `goosetest` discover, generate, and run them:
 
 - **Zero-boilerplate discovery** for mirrored unit tests (`test/`) and integration suites (`integration/`).
 - **Rich assertions & lifecycle hooks** (`assert_eq`, `check_eq`, per-case `Fixture`, `before_each` / `after_each`).
 
 ## Installation
 
-Requires [Goose v2026.4](https://aardappel.github.io/goose/), `clang`, and [Task](https://taskfile.dev/).
+Requires [Goose v2026.5](https://aardappel.github.io/goose/), `clang`, and [Task](https://taskfile.dev/).
 
 ```sh
 git clone https://github.com/rx-bob/goosetest.git

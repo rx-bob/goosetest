@@ -35,6 +35,7 @@ fn generate(output: Output&, manifest: discovery::Manifest&, audit: discovery::M
     }
     let effective_fail_fast = spec.fail_fast || fail_fast;
     emit_preamble(output, manifest, spec);
+    output.preamble_bytes = output.source.len;
     if output.error.len > 0 {
         return;
     }

@@ -12,7 +12,9 @@ validation. The syntax layer needs no native adapter.
 ## Authoring subset
 
 Each scanned file requires one unqualified namespace before declarations; imports
-may precede it. Top-level `test_*` functions accept `(t: goosetest::Test&)` or
+may precede it. File-local namespace aliases may appear in the header. For
+example, `namespace gt = goosetest;` allows `gt::Test&` in a case or hook.
+The declared suite namespace supplies the stable ID. Top-level `test_*` functions accept `(t: goosetest::Test&)` or
 `(t: goosetest::Test&, f: Fixture&)`. Parameter names do not affect identity.
 Multiline signatures, ordinary comments and trailing parameter commas are accepted.
 Only an optional single `inline` modifier is allowed. Generic, recursive, thread,
@@ -90,7 +92,7 @@ inventory limits apply independently before syntax scanning.
 
 ## Verification
 
-From the repository root with Goose v2026.4, choose a temporary cache/output path:
+From the repository root with Goose v2026.5, choose a temporary cache/output path:
 
 ```sh
 goose build --debug main.goose -o /tmp/goosetest

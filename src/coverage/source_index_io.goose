@@ -181,7 +181,10 @@ fn source_read_file(project_fd: i32, path: const u8[:], buffers: SourceIndexBuff
     scan_source(path, content[..], buffers);
 }
 
-fn build_index(project: const u8[:], files: const u8[:][:], buffers: SourceIndexBuffers&) -> SourceIndexError {
+let NO_INDEXED_FILES: const u8[:][0] = [];
+
+fn build_index(project: const u8[:], files: const u8[:][:], buffers: SourceIndexBuffers&,
+    indexed: const(const u8[:])[:] = NO_INDEXED_FILES) -> SourceIndexError {
     if buffers.error != SourceIndexError.None {
         return buffers.error;
     }
@@ -203,7 +206,9 @@ fn build_index(project: const u8[:], files: const u8[:][:], buffers: SourceIndex
     }
     var index = 0;
     while index < files.len && buffers.error == SourceIndexError.None {
-        source_read_file(project_fd, files[index], buffers);
+        if !contains(indexed, files[index]) {
+            source_read_file(project_fd, files[index], buffers);
+        }
         index += 1;
     }
     let closed = filesystem::close_project(project_fd);
@@ -214,4 +219,111 @@ fn build_index(project: const u8[:], files: const u8[:][:], buffers: SourceIndex
         finish_index(buffers);
     }
     return buffers.error;
+}
+
+// The compiler only emits gs_file for paths used by runtime checks. Walk the
+// runner's local imports too, including modules whose functions were all inlined.
+fn enqueue_imports(source: const u8[:], parent: const u8[:], pending: const u8[:][>..]&,
+    storage: u8[>..]&, index: SourceIndexBuffers&, tokens: const discovery::Token[:]) -> bool {
+    var at = 0;
+    while at < tokens.len {
+        if tokens[at].mate > at {
+            at = tokens[at].mate + 1;
+            continue;
+        }
+        if source_text(source, tokens, at) != "import" {
+            at += 1;
+            continue;
+        }
+        at = source_skip_comments(tokens, at + 1);
+        var path: u8[>..] = [];
+        if source_text(source, tokens, at) == "." {
+            path.append(parent);
+            at = source_skip_comments(tokens, at + 1);
+        }
+        while at < tokens.len && tokens[at].kind == discovery::TokenKind.Identifier {
+            path.append(source_text(source, tokens, at));
+            at = source_skip_comments(tokens, at + 1);
+            if source_text(source, tokens, at) != "." {
+                break;
+            }
+            path.push('/');
+            at = source_skip_comments(tokens, at + 1);
+        }
+        if source_text(source, tokens, at) == ";" {
+            path.append(".goose");
+            if !contains(pending, path[..]) {
+                if pending.len >= index.limits.max_files {
+                    return false;
+                }
+                let offset = storage.len;
+                storage.append(path);
+                pending.push(storage[offset..]);
+            }
+        }
+    }
+    return true;
+}
+
+fn scan_local_imports(preamble: const u8[:], input: CompiledInput, compiled: CompiledBuffers&,
+    index: SourceIndexBuffers&, indexed: const u8[:][>..]&) -> bool {
+    var pending: const u8[:][>..] = [];
+    var header: discovery::Token[>..] = [];
+    if discovery::lex(preamble, header, index.limits.syntax).issue != discovery::SyntaxIssue.None
+        || !enqueue_imports(preamble, "", pending, compiled.paths, index, header) {
+        return false;
+    }
+    var root: u8[>..] = [];
+    if filesystem::canonical(input.project, root) != 0 {
+        return false;
+    }
+    let directory = filesystem::open_project(root);
+    if directory < 0 {
+        return false;
+    }
+    var ok = true;
+    var total = 0;
+    var at = 0;
+    while ok && at < pending.len {
+        let path = pending[at];
+        at += 1;
+        var absolute: u8[>..] = [];
+        let resolved = filesystem::canonical(str(root, "/", path), absolute);
+        if filesystem::missing(resolved) != 0 {
+            continue;
+        }
+        if resolved != 0 {
+            ok = false;
+            break;
+        }
+        let local = compiled_project_slice(absolute, root);
+        if local.len == 0 || local != path {
+            continue;
+        }
+        compiled_consider(path, input, compiled);
+        var source: u8[>..] = [];
+        let budget = min(index.limits.syntax.max_file_bytes, index.limits.syntax.max_total_bytes - total);
+        let result = source_read_path(directory, path, source, budget, index);
+        var tokens: discovery::Token[>..] = [];
+        if result != 0 || index.error != SourceIndexError.None
+            || discovery::lex(source, tokens, index.limits.syntax).issue != discovery::SyntaxIssue.None {
+            ok = false;
+            break;
+        }
+        total += source.len;
+        var start = path.len;
+        while start > 0 && path[start - 1] != '/' {
+            start -= 1;
+        }
+        if !compiled_excluded(path, input) {
+            var file_namespace: u8[>..] = [];
+            source_walk(tokens, source, file_namespace, path, index);
+            index.scanned_bytes += source.len;
+            indexed.push(path);
+        }
+        ok = index.error == SourceIndexError.None
+            && enqueue_imports(source, path[..start], pending, compiled.paths, index, tokens);
+    }
+    let closed = filesystem::close_project(directory);
+    return ok && closed == 0 && compiled.error == CompiledScanError.None;
 }

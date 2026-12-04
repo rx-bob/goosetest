@@ -46,7 +46,9 @@ fn parse_file(
             kind: kind,
             ..
         });
+    var context_aliases: Span[>..] = [];
     var parser = Parser {
+        context_aliases: context_aliases,
         manifest: manifest,
         source: source,
         tokens: tokens,
@@ -159,6 +161,19 @@ fn parse_namespace(parser: Parser&) {
     let location = here(parser);
     parser.at += 1;
     let name = identifier(parser);
+    skip_comments(parser);
+    if text_at(parser) == "=" {
+        parser.at += 1;
+        let target = identifier(parser);
+        if token_text(parser.source, name) == "goosetest" {
+            parser.context_shadowed = true;
+        }
+        if token_text(parser.source, target) == "goosetest" {
+            parser.context_aliases.push(name.span);
+        }
+        take(parser, ";");
+        return;
+    }
     if !take(parser, ";") {
         return;
     }

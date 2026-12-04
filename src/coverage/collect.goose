@@ -301,6 +301,7 @@ fn collect_gcov(collector: Collector&, plan: TargetPlan, compiler_home: const u8
         symbols: symbols
     };
     var mapping = MappingBuffers {
+        provider_symbols_only: collector.config.profile == "optimized",
         functions: mapped_functions,
         files: mapped_files,
         warnings: mapping_warnings
@@ -316,7 +317,7 @@ fn collect_gcov(collector: Collector&, plan: TargetPlan, compiler_home: const u8
     if !find_generated_c(collector.config.project, compiler_home, plan.entry, generated) {
         return fail_target(collector, plan, plan.target, end, "generated C file is missing");
     }
-    let problem = source_scan(collector.config.project, plan.entry, plan.target, generated[..],
+    let problem = source_scan(collector.config.project, plan, generated[..],
         compiled, index);
     if problem.len > 0 {
         return fail_target(collector, plan, plan.target, end, problem);
@@ -348,35 +349,38 @@ fn report_export(collector: Collector&, plan: TargetPlan, end: RunEnd,
     return fail_target(collector, plan, plan.target, end, text);
 }
 
-fn source_problem(project: const u8[:], entry: const u8[:], target: const u8[:],
+fn source_problem(project: const u8[:], plan: TargetPlan&,
     compiler_home: const u8[:], compiled: CompiledBuffers&,
     index: SourceIndexBuffers&) -> const u8[:] {
     var generated: u8[>..] = [];
-    if !find_generated_c(project, compiler_home, entry, generated) {
+    if !find_generated_c(project, compiler_home, plan.entry, generated) {
         return "generated C file is missing";
     }
-    return source_scan(project, entry, target, generated[..], compiled, index);
+    return source_scan(project, plan, generated[..], compiled, index);
 }
 
-fn source_scan(project: const u8[:], entry: const u8[:], target: const u8[:],
+fn source_scan(project: const u8[:], plan: TargetPlan&,
     generated: const u8[:], compiled: CompiledBuffers&,
     index: SourceIndexBuffers&) -> const u8[:] {
     var generated_text: u8[>..] = [];
     if !read_file(generated, generated_text) {
         return "generated C file is unreadable";
     }
-    let roots: const u8[:][0] = [];
     let scan_input = CompiledInput {
         project: project,
-        entry: entry,
-        test_roots: roots,
-        target: target,
-        configured: false
+        entry: plan.entry,
+        test_roots: plan.test_roots,
+        target: plan.target,
+        configured: plan.test_roots.len > 0
     };
+    var indexed: const u8[:][>..] = [];
+    if !scan_local_imports(plan.runner_imports, scan_input, compiled, index, indexed) {
+        return "project import scan failed";
+    }
     if scan_compiled(generated_text[..], scan_input, compiled) != CompiledScanError.None {
         return "compiled file scan failed";
     }
-    if build_index(project, compiled.files[..], index) != SourceIndexError.None {
+    if build_index(project, compiled.files[..], index, indexed[..]) != SourceIndexError.None {
         return "source index failed";
     }
     return "";
@@ -417,7 +421,7 @@ fn collect_llvm(collector: Collector&, plan: TargetPlan, compiler_home: const u8
         files: mapped_files,
         warnings: mapping_warnings
     };
-    let problem = source_problem(collector.config.project, plan.entry, plan.target,
+    let problem = source_problem(collector.config.project, plan,
         compiler_home, compiled, index);
     if problem.len > 0 {
         return fail_target(collector, plan, plan.target, end, problem);

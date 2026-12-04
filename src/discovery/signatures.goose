@@ -12,6 +12,8 @@ struct Parser {
     source: const u8[:],
     tokens: const Token[:],
     suite_index: i64,
+    context_aliases: Span[>..]&,
+    context_shadowed: bool = false,
     at: i64 = 0,
     prefix_bad: bool = false,
     inline_count: i64 = 0,
@@ -100,6 +102,18 @@ fn identifier(parser: Parser&) -> Token {
     };
 }
 
+fn is_context_namespace(parser: Parser&, name: u8[:]) -> bool {
+    if name == "goosetest" && !parser.context_shadowed {
+        return true;
+    }
+    for alias in parser.context_aliases {
+        if parser.source[alias.offset..alias.offset + alias.length] == name {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 1 is Test&, 2 is local Fixture&; parameter names never affect identity.
 fn parameter(parser: Parser&) -> i32 {
     identifier(parser);
@@ -108,7 +122,7 @@ fn parameter(parser: Parser&) -> i32 {
     }
     skip_comments(parser);
     var kind: i32 = 0;
-    if text_at(parser) == "goosetest" {
+    if is_context_namespace(parser, text_at(parser)) {
         parser.at += 1;
         if !take(parser, "::") {
             return 0;

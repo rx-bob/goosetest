@@ -185,14 +185,25 @@ fn source_namespace(
     tokens: const discovery::Token[:], source: const u8[:], file_namespace: u8[>..]&, buffers: SourceIndexBuffers&,
     path: const u8[:], start: i64
 ) -> i64 {
-    if file_namespace.len > 0 {
-        source_fail(buffers, SourceIndexError.Namespace, path, tokens[start].location.line,
-            tokens[start].location.column);
-        return tokens.len;
-    }
     var at = source_skip_comments(tokens, start + 1);
     if at >= tokens.len || tokens[at].kind != discovery::TokenKind.Identifier {
         source_syntax(buffers, path, tokens[start].location, discovery::SyntaxIssue.UnexpectedToken);
+        return tokens.len;
+    }
+    let separator = source_skip_comments(tokens, at + 1);
+    if source_text(source, tokens, separator) == "=" {
+        let target = source_skip_comments(tokens, separator + 1);
+        let end = source_skip_comments(tokens, target + 1);
+        if target >= tokens.len || tokens[target].kind != discovery::TokenKind.Identifier
+            || source_text(source, tokens, end) != ";" {
+            source_syntax(buffers, path, tokens[start].location, discovery::SyntaxIssue.UnexpectedToken);
+            return tokens.len;
+        }
+        return end + 1;
+    }
+    if file_namespace.len > 0 {
+        source_fail(buffers, SourceIndexError.Namespace, path, tokens[start].location.line,
+            tokens[start].location.column);
         return tokens.len;
     }
     let name = discovery::token_text(source, tokens[at]);
@@ -202,7 +213,7 @@ fn source_namespace(
         return tokens.len;
     }
     file_namespace.append(name);
-    at = source_skip_comments(tokens, at + 1);
+    at = separator;
     if at >= tokens.len || source_text(source, tokens, at) != ";" {
         source_syntax(buffers, path, tokens[start].location, discovery::SyntaxIssue.UnexpectedToken);
         return tokens.len;

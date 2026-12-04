@@ -18,7 +18,7 @@ to an owned regular-file path, opened without following a final symlink. Standar
 error and input remain inherited. The file is opened by the parent, so a relative
 output path resolves against the parent CLI cwd, not the child cwd.
 
-The current baseline is Linux x86_64 with Goose v2026.4. The adapter uses
+The current baseline is macOS arm64 with Goose v2026.5. The adapter uses
 `posix_spawn`, `posix_spawn_file_actions_addchdir_np`, process groups and
 monotonic time. `src/platform/process.goose` is the sole canonical foreign
 declaration; `native/process.c` is linked explicitly by executable `.build`

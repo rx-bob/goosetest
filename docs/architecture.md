@@ -46,8 +46,8 @@ CLI's native filesystem or process adapters.
    instrumentation and links an `_Exit` flush shim (Goose exits through `_Exit`,
    bypassing `atexit`). Instrumented builds use the `<profile>-coverage` cache
    partition. After each target, provider output is parsed with bounded streaming
-   scanners and mapped through the generated-C `gs_file` set and the Goose
-   declaration index. One union report is rendered once and published atomically
+   scanners and mapped to Goose declarations using the runner's local import graph
+   and the generated C file references. One union report is rendered once and published atomically
    after the target loop; per-target reports are never written. `--no-coverage`
    adds no wrapper, no `--cc`, and invokes no provider tool. See
    [coverage](coverage.md).

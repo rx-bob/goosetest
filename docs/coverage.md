@@ -49,7 +49,7 @@ the mapping, so only authored code is counted.
 | Compiler | Backend | Accuracy | Notes |
 | --- | --- | --- | --- |
 | clang / Apple clang | `llvm` | `exact` | LLVM profile instrumentation plus an `_Exit` flush shim. |
-| GNU gcc | `gcov` | `exact` for debug, `approximate` for `-O2` | gcov JSON export. Inlining may remove an optimized function from the record. |
+| GNU gcc | `gcov` | `exact` for debug, `approximate` for `-O2` | Requires gcov JSON format version 2. Optimized reports include functions retained by gcov. |
 | Apple clang through a `gcc` alias | `llvm` | `exact` | Classification uses `<compiler> --version`, not the executable name. |
 | Anything else | `unknown` | — | The target is recorded as failed; the run warns, or returns 2 with `--coverage-strict`. |
 
@@ -59,7 +59,8 @@ and `mixed` when they differ. Zero-hit functions are retained.
 ## Scope and denominator
 
 The denominator is the union of Goose source files actually compiled into the
-selected targets, discovered from the generated C `gs_file` table. The source
+selected targets. The runner follows project-local imports, including relative and
+transitive imports, and also reads source paths from generated C runtime checks. The source
 declaration index supplies qualified names and declaration lines. Tests,
 generated wrappers, `test_support`, the standard library, dependencies, system
 headers, and native C are excluded. Every record is a real Goose declaration.

@@ -421,17 +421,6 @@ fn gcov_export_parsed(request: GcovPairRequest,
     return gcov_export_error_text(parsed);
 }
 
-fn gcov_object(gcda: const u8[:], cache_objects: const u8[:][:], object_files: const u8[:][:],
-    warnings: Warning[>..]&, warn_storage: u8[>..]&, limits: GcovExportLimits,
-    object: u8[>..]&) -> bool {
-    if gcov_object_for(gcov_basename(gcda), cache_objects, object_files, object) {
-        return true;
-    }
-    gcov_export_warn(warnings, warn_storage, limits, "gcov_object_missing",
-        gcov_basename(gcda), "matching gcov object file is missing");
-    return false;
-}
-
 fn gcov_export(input: GcovExportInput, profiles: const u8[:][:], limits: process::Limits,
     parse: GcovParseBuffers&, warnings: Warning[>..]&,
     warn_storage: u8[>..]&) -> GcovExportResult {
@@ -461,17 +450,15 @@ fn gcov_export(input: GcovExportInput, profiles: const u8[:][:], limits: process
         return gcov_export_failure(GcovExportError.PairDir, gcov_basename(input.pairs_dir[..]));
     }
     let deadline = clock_ns() + export_limits.max_export_ms * 1000000;
-    var position: i64 = 0;
     var pairs: i64 = 0;
-    while position < profiles.len {
-        let gcda = profiles[position];
-        position += 1;
+    for gcda in profiles {
         if pairs >= export_limits.max_pairs {
             return gcov_export_failure(GcovExportError.PairLimit, "");
         }
         var object: u8[>..] = [];
-        if !gcov_object(gcda, cache_objects[..], object_files[..], warnings, warn_storage,
-            export_limits, object) {
+        if !gcov_object_for(gcov_basename(gcda), cache_objects[..], object_files[..], object) {
+            gcov_export_warn(warnings, warn_storage, export_limits, "gcov_object_missing",
+                gcov_basename(gcda), "matching gcov object file is missing");
             continue;
         }
         let prefix = str(input.pairs_dir[..], "/", pairs);

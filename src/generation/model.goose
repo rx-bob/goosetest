@@ -33,6 +33,7 @@ struct Output {
     error: u8[>..]&,
     limits: Limits,
     complete: bool = false,
+    preamble_bytes: i64 = 0,
 }
 
 fn new_output(source: u8[>..]&, error: u8[>..]&, limits: Limits = Limits {

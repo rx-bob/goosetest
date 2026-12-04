@@ -130,9 +130,10 @@ framework assertions.
 ## Compiler constraints
 
 See [compatibility.md](../../../docs/compatibility.md) for the pinned baseline.
-Namespaced implementations use narrow global bridges for the installed UFCS
-lookup. A same-named user function may shadow a bridge; use a qualified call such
-as `goosetest::assert_eq(t, ...)` in that scope.
+The runtime exports namespaced assertions and global bridges. Goose v2026.5 also
+resolves methods through the receiver's namespace. The compatibility probe calls
+`t.assert_eq(1, 2)` from a namespace containing a one-argument `assert_eq` and
+verifies the framework records the failure.
 
 Unused non-generic hard assertions are eagerly checked without a recovery
 ancestor on this compiler. `fail`, `assert_true`, and `assert_false` therefore

@@ -47,6 +47,7 @@ struct MappingCounts {
     conflicts: i64 = 0,
 }
 struct MappingBuffers {
+    provider_symbols_only: bool = false,
     limits: MappingLimits = MappingLimits {
         ..
     },
@@ -286,7 +287,9 @@ fn mapping_emit(index: SourceIndexBuffers&, buffers: MappingBuffers&, hits: cons
     var output: i64[>..] = [];
     var at = 0;
     while at < index.functions.len {
-        output.push(at);
+        if hits[at] >= 0 || !buffers.provider_symbols_only {
+            output.push(at);
+        }
         at += 1;
     }
     sort(output) {
@@ -296,7 +299,7 @@ fn mapping_emit(index: SourceIndexBuffers&, buffers: MappingBuffers&, hits: cons
     at = 0;
     while at < output.len {
         let entry = index.functions[output[at]];
-        let count = hits[output[at]];
+        let count = max(0, hits[output[at]]);
         buffers.functions.push(FunctionCoverage {
                 qualified_name: source_name(index, entry),
                 line: entry.line,
@@ -312,7 +315,7 @@ fn mapping_prepare(index: SourceIndexBuffers&, order: i64[>..]&, hits: i64[>..]&
     var at = 0;
     while at < index.functions.len {
         order.push(at);
-        hits.push(0);
+        hits.push(-1);
         at += 1;
     }
 }
@@ -340,7 +343,7 @@ fn mapping_apply_symbol(
     }
     let resolution = mapping_resolve(index, order, normalized);
     if resolution.kind == ResolutionKind.Found {
-        hits[resolution.at] += symbol.hits;
+        hits[resolution.at] = max(0, hits[resolution.at]) + symbol.hits;
         counts.mapped += 1;
     } else if resolution.kind == ResolutionKind.Ambiguous {
         if mapping_warn(

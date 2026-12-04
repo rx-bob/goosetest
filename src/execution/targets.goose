@@ -1,6 +1,14 @@
 // Target result precedence and continuation policy are independent of CLI output.
 namespace targets;
 
+import os;
+import std;
+
+import src.arguments;
+import src.config.model;
+import src.discovery.paths;
+import src.execution.command;
+
 enum State {
     NotRun,
     SelectionExcluded,
@@ -97,4 +105,76 @@ fn aggregate(results: Result[:]) -> i32 {
         }
     }
     return 0;
+}
+
+fn resolve_targets(options: arguments::Options&, configuration: config::Configuration&, selected: i64[>..]&) -> bool {
+    if !configuration.configured {
+        if options.target_count > 0 {
+            if options.targets != "default\0" {
+                write_stderr("ERROR: target is not configured: default\n");
+                return false;
+            }
+        }
+        selected.push(-1);
+        return true;
+    }
+    if options.target_count == 0 && !options.target_all {
+        for index in 0..configuration.targets.len {
+            selected.push(index);
+        }
+    } else if options.target_all {
+        for index in 0..configuration.targets.len {
+            selected.push(index);
+        }
+    } else {
+        var start: i64 = 0;
+        while start < options.targets.len {
+            var end = start;
+            while end < options.targets.len && options.targets[end] != 0 {
+                end += 1;
+            }
+            let name = options.targets[start..end];
+            var found: i64 = -1;
+            for index in 0..configuration.targets.len {
+                let target = configuration.targets[index];
+                if config::text_value(configuration, target.name) == name {
+                    found = index;
+                    break;
+                }
+            }
+            if found < 0 {
+                write_stderr(str("ERROR: unknown target: ", name, "\n"));
+                return false;
+            }
+            selected.push(found);
+            start = end + 1;
+        }
+    }
+    sort(selected) {
+        a,
+        b => discovery::bytewise_less(
+            config::text_value(configuration, configuration.targets[a].name),
+            config::text_value(configuration, configuration.targets[b].name)
+        )
+    };
+    return true;
+}
+
+// Configured and zero-root targets share one deterministic ephemeral root; the target's
+// workspace path and configured build sidecar are carried in command::Target.
+fn selected_target(configuration: config::Configuration&, target_index: i64,
+    workspace: const u8[:]) -> command::Target {
+    if target_index < 0 {
+        return command::Target {
+            name: "",
+            build: "",
+            workspace: workspace,
+        };
+    }
+    let target = configuration.targets[target_index];
+    return command::Target {
+        name: config::text_value(configuration, target.name),
+        build: config::target_build(configuration, target),
+        workspace: workspace,
+    };
 }

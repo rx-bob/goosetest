@@ -1,6 +1,6 @@
 # CLI discovery and execution
 
-Build with the pinned Goose v2026.4 compiler, from the repository root:
+Build with the pinned Goose v2026.5 compiler, from the repository root:
 
 ```sh
 goose build --debug main.goose -o /tmp/goosetest

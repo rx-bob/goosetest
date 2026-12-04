@@ -225,4 +225,3 @@ fn target_key(target: Target) -> const u8[:] {
 fn target_label(target: Target) -> const u8[:] {
     return target_key(target);
 }
-

@@ -74,6 +74,8 @@ def verify_report(report, project)
 
   paths = report['files'].map { |file| file['path'] }
   FixtureSupport.assert_includes(paths, 'src/sample.goose', 'compiled Goose file missing')
+  FixtureSupport.assert_includes(paths, 'lib/helper.goose', 'transitive relative import missing')
+  FixtureSupport.assert(!paths.include?('lib/unrelated.goose'), 'unimported file entered coverage')
   sample = report['files'].find { |file| file['path'] == 'src/sample.goose' }
   called = sample['functions'].find { |entry| entry['qualified_name'] == 'sample::called' }
   uncalled = sample['functions'].find { |entry| entry['qualified_name'] == 'sample::uncalled' }
@@ -106,13 +108,17 @@ Dir.mktmpdir('goosetest-coverage-contract-') do |temporary|
   project = root / 'project'
   (project / 'src').mkpath
   (project / 'test').mkpath
+  (project / 'lib').mkpath
+  (project / 'lib/api.goose').write_text("namespace api;\nimport .helper;\nfn value() -> i64 { return helper::value(); }\n")
+  (project / 'lib/helper.goose').write_text("namespace helper;\nfn value() -> i64 { return 7; }\n")
+  (project / 'lib/unrelated.goose').write_text("fn other() {}\n")
   (project / 'src/sample.goose').write_text(
-    "namespace sample;\nfn called() -> i64 { return 7; }\n" \
+    "namespace sample;\nimport lib.api;\nfn called() -> i64 { return api::value(); }\n" \
     "fn uncalled() -> i64 { return 9; }\n"
   )
   (project / 'test/sample_test.goose').write_text(
-    "namespace sample_test;\nimport goosetest;\nimport src.sample;\n" \
-    "fn test_called(t: goosetest::Test&) { t.assert_eq(7, sample::called()); }\n"
+    "namespace sample_test;\nnamespace gt = goosetest;\nimport goosetest;\nimport src.sample;\n" \
+    "fn test_called(t: gt::Test&) { t.assert_eq(7, sample::called()); }\n"
   )
   env = FixtureSupport.environment('GOOSE_HOME' => (root / 'cache').to_s)
 

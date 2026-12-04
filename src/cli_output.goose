@@ -1,8 +1,11 @@
 // Format one bounded output record at a time; control bytes cannot create fake rows.
 namespace cli_output;
 
+import os;
 import std;
 
+import src.arguments;
+import src.config.model;
 import src.discovery.manifest;
 import src.discovery.mirror;
 import src.discovery.model;
@@ -100,4 +103,46 @@ fn target_summary(name: const u8[:], profile: const u8[:], result: targets::Resu
 
 fn aggregate_status(status: i32) -> u8[>..] {
     return str("Aggregate status: ", status, "\n");
+}
+
+fn report_mirror_errors(inventory: discovery::Inventory&, audit: discovery::MirrorAudit&) {
+    for record in audit.records {
+        if record.kind != discovery::MirrorKind.Matched {
+            write_stderr(str(discovery::mirror_record_text(inventory, record), "\n"));
+        }
+    }
+    write_stderr(mirror_summary(audit));
+}
+
+fn list_cases(manifest: discovery::Manifest&, selected: selection::Options, explicit: bool) {
+    for entry in manifest.cases {
+        if !selection::matches(manifest, entry, selected) {
+            continue;
+        }
+        write_stdout(case_line(manifest, entry));
+        if entry.has_display {
+            write_stdout(str("      display: ", escaped(discovery::manifest_text(manifest,
+                entry.display_name)), "\n"));
+        }
+        if entry.disabled {
+            write_stdout(str("      disabled: ", escaped(discovery::manifest_text(manifest,
+                entry.disabled_reason)), "\n"));
+        }
+    }
+    if explicit {
+        write_stdout(selection_summary(manifest, selected));
+    } else {
+        write_stdout(case_summary(manifest));
+    }
+}
+
+fn print_target_summary(options: arguments::Options&, configuration: config::Configuration&,
+    selected: i64[:], results: targets::Result[:], status: i32) {
+    write_stdout(str("Target summary (profile ", arguments::profile_name(options.profile), "):\n"));
+    for target_index, offset in selected {
+        let target = targets::selected_target(configuration, target_index, "");
+        write_stdout(target_summary(command::target_label(target), arguments::profile_name(options.profile),
+            results[offset]));
+    }
+    write_stdout(aggregate_status(status));
 }

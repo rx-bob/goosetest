@@ -9,50 +9,9 @@ import src.coverage.collector;
 import src.coverage.model;
 import src.coverage.runner;
 import src.execution.build;
+import test_support.coverage_runner;
 import test_support.filesystem;
 import test_support.selfhost;
-
-fn with_collector<F>(project: const u8[:], output: const u8[:], strict: bool, enabled: bool,
-    epoch: i64 = -1, filter: const u8[:] = "", suite: const u8[:] = "all",
-    filtered: bool = false, fail_fast: bool = false) {
-    var arena: u8[>..] = [];
-    var hits: coverage::HitRecord[>..] = [];
-    var files: coverage::Span[>..] = [];
-    var targets: coverage::TargetRecord[>..] = [];
-    var collector = coverage::new_collector(coverage::CollectorConfig {
-            enabled: enabled,
-            epoch: epoch,
-            project: project,
-            output: output,
-            profile: "debug",
-            suite: suite,
-            filter: filter,
-            filtered: filtered,
-            fail_fast: fail_fast,
-            strict: strict,
-        }, arena, hits, files, targets);
-    F(collector);
-}
-
-fn add_synthetic(collector: coverage::Collector&) {
-    let files: const u8[:][1] = ["src/sample.goose"];
-    let functions: coverage::FunctionHit[1] = [coverage::FunctionHit {
-            qualified_name: "sample::covered",
-            file: "src/sample.goose",
-            line: 2,
-            hits: 3,
-        }];
-    coverage::add_result(collector, coverage::ProviderResult {
-            target: "default",
-            profile: "debug",
-            compiler: "/usr/bin/clang",
-            backend: coverage::Backend.Llvm,
-            accuracy: coverage::Accuracy.Exact,
-            status: coverage::TargetStatus.Complete,
-            files: files,
-            functions: functions,
-        });
-}
 
 fn test_default_writes_report(outer: goosetest::Test&) {
     let scratch = selfhost::scratch(outer);
@@ -214,32 +173,6 @@ fn test_strict_status(outer: goosetest::Test&) {
     }
 }
 
-fn add_target(collector: coverage::Collector&, target: const u8[:], entry: const u8[:],
-    entry_hits: i64, shared_hits: i64) {
-    let files: const u8[:][2] = [entry, "src/shared.goose"];
-    let functions: coverage::FunctionHit[2] = [coverage::FunctionHit {
-            qualified_name: "main",
-            file: entry,
-            line: 4,
-            hits: entry_hits,
-        }, coverage::FunctionHit {
-            qualified_name: "shared::called",
-            file: "src/shared.goose",
-            line: 2,
-            hits: shared_hits,
-        }];
-    coverage::add_result(collector, coverage::ProviderResult {
-            target: target,
-            profile: "debug",
-            compiler: "/usr/bin/clang",
-            backend: coverage::Backend.Llvm,
-            accuracy: coverage::Accuracy.Exact,
-            status: coverage::TargetStatus.Complete,
-            files: files,
-            functions: functions,
-        });
-}
-
 // Two configured targets compile their own entry main plus one shared function. The union
 // keeps both mains because they live in different files, and sums the shared function.
 fn test_two_target_union(outer: goosetest::Test&) {
@@ -338,13 +271,17 @@ fn test_source_date_epoch(outer: goosetest::Test&) {
 fn test_deterministic_rendering(outer: goosetest::Test&) {
     let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
-    with_collector(project[..], "coverage/first.json", false, true, 1700000000) {
+    let fixed = coverage::CollectorConfig {
+        epoch: 1700000000,
+        ..
+    };
+    with_collector(project[..], "coverage/first.json", false, true, fixed) {
         first =>
         add_target(first, "core", "core.goose", 1, 2);
         add_target(first, "extra", "extra.goose", 1, 0);
         assert(coverage::finish_report(first, 0).written);
     }
-    with_collector(project[..], "coverage/second.json", false, true, 1700000000) {
+    with_collector(project[..], "coverage/second.json", false, true, fixed) {
         second =>
         add_target(second, "extra", "extra.goose", 1, 0);
         add_target(second, "core", "core.goose", 1, 2);
@@ -362,8 +299,12 @@ fn test_deterministic_rendering(outer: goosetest::Test&) {
 fn test_filtered_flags(outer: goosetest::Test&) {
     let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
-    with_collector(project[..], "coverage/filtered.json", false, true, -1, "::test_first", "unit",
-        true, false) {
+    with_collector(project[..], "coverage/filtered.json", false, true, coverage::CollectorConfig {
+            filter: "::test_first",
+            suite: "unit",
+            filtered: true,
+            ..
+        }) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
         let completion = coverage::finish_report(collector, 0);
@@ -391,7 +332,11 @@ fn test_filtered_flags(outer: goosetest::Test&) {
 fn test_fail_fast_incomplete(outer: goosetest::Test&) {
     let scratch = selfhost::scratch(outer);
     let project = filesystem_support::project(scratch, "p");
-    with_collector(project[..], "coverage/completed.json", false, true, -1, "", "all", false, true) {
+    let fail_fast = coverage::CollectorConfig {
+        fail_fast: true,
+        ..
+    };
+    with_collector(project[..], "coverage/completed.json", false, true, fail_fast) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
         let completion = coverage::finish_report(collector, 1, false);
@@ -400,7 +345,7 @@ fn test_fail_fast_incomplete(outer: goosetest::Test&) {
         assert(read_file(str(project, "/coverage/completed.json"), report));
         assert(find(report[..], "\"incomplete\":false") >= 0);
     }
-    with_collector(project[..], "coverage/skipped.json", false, true, -1, "", "all", false, true) {
+    with_collector(project[..], "coverage/skipped.json", false, true, fail_fast) {
         collector =>
         add_target(collector, "core", "core.goose", 1, 2);
         let completion = coverage::finish_report(collector, 1, true);
@@ -414,28 +359,6 @@ fn test_fail_fast_incomplete(outer: goosetest::Test&) {
         assert(find(report[..], "\"name\":\"extra\"") < 0);
         assert(find(report[..], "extra.goose") < 0);
     }
-}
-
-fn add_partial(collector: coverage::Collector&, target: const u8[:], entry: const u8[:],
-    status: coverage::TargetStatus, error: const u8[:]) {
-    let files: const u8[:][1] = [entry];
-    let functions: coverage::FunctionHit[1] = [coverage::FunctionHit {
-            qualified_name: "main",
-            file: entry,
-            line: 4,
-            hits: 1,
-        }];
-    coverage::add_result(collector, coverage::ProviderResult {
-            target: target,
-            profile: "debug",
-            compiler: "/usr/bin/clang",
-            backend: coverage::Backend.Llvm,
-            accuracy: coverage::Accuracy.Exact,
-            status: status,
-            error: error,
-            files: files,
-            functions: functions,
-        });
 }
 
 // A crash, deadline, or cancellation keeps the profiles already written and marks the
@@ -514,8 +437,12 @@ fn test_preflight_abort_document(outer: goosetest::Test&) {
     let project = filesystem_support::project(scratch, "p");
     filesystem_support::directory(project, "coverage");
     filesystem_support::write(project, "coverage/goose.json", "{\"stale-marker\":true}\n");
-    with_collector(project[..], "coverage/goose.json", false, true, -1, "::missing", "unit", true,
-        false) {
+    with_collector(project[..], "coverage/goose.json", false, true, coverage::CollectorConfig {
+            filter: "::missing",
+            suite: "unit",
+            filtered: true,
+            ..
+        }) {
         collector =>
         let completion = coverage::finish_report(collector, 2, false,
             "run ended before any target executed");

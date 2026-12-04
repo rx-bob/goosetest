@@ -27,7 +27,12 @@ Build failures stop the procedure before any binary can run.
     goosefmt check --config .goosefmt.toml integration
 
     cp -R "$fixtures/contract" "$work/contract"
-    for name in outside_boundary shadowed_bridge const_mutation shrink_borrow receiver_lookup main_result; do
+    for name in shadowed_bridge receiver_lookup; do
+        cp "$fixtures/positive/$name.goose.data" "$work/$name.goose"
+        goose build --debug "$work/$name.goose" -o "$work/$name"
+        "$work/$name"
+    done
+    for name in outside_boundary const_mutation shrink_borrow main_result; do
         cp "$fixtures/negative/$name.goose.data" "$work/$name.goose"
         if goose check "$work/$name.goose" >"$work/$name.log" 2>&1; then
             echo "unexpected compile success: $name" >&2
@@ -35,10 +40,8 @@ Build failures stop the procedure before any binary can run.
         fi
         case "$name" in
             outside_boundary) expected='no enclosing call of goosetest::run_case' ;;
-            shadowed_bridge) expected='no matching overload for call to assert_eq' ;;
             const_mutation) expected='cannot assign through this path' ;;
             shrink_borrow) expected='cannot clear bytes while first is still used' ;;
-            receiver_lookup) expected='unknown function or member: read_number' ;;
             main_result) expected='fn main() takes no parameters and returns nothing' ;;
         esac
         grep -F "$expected" "$work/$name.log"
@@ -52,7 +55,7 @@ Build failures stop the procedure before any binary can run.
 )
 ```
 
-Expected: positive executable exits 0; six invalid programs fail with the selected
+Expected: positive executables exit 0; four invalid programs fail with the selected
 diagnostic; explicit status executable exits 7; style check exits 0. No output
 parsing is used to decide whether the positive runtime checks passed.
 

@@ -94,7 +94,11 @@ struct Collector {
         ..
     },
 }
+let EMPTY_TEST_ROOTS: const u8[:][0] = [];
+
 struct TargetPlan {
+    runner_imports: const u8[:] = "",
+    test_roots: const(const u8[:])[:] = EMPTY_TEST_ROOTS,
     ready: bool = false,
     selection: bool = false,
     target: const u8[:] = "",

@@ -1,5 +1,5 @@
 // Coverage report writer, compile log, executable path, and compiler exec boundary.
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE
 #include "goose.h"
 #include <errno.h>

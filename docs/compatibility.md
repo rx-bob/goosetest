@@ -1,8 +1,23 @@
 # Compiler and style contract
 
-The current verified compiler baseline is Goose v2026.4 on Linux x86_64. See the
-[v2026.4 migration record](upgrading_goose_v2026.4.md) for compiler identity,
-commands, results and platform limits.
+The current compiler baseline is Goose v2026.5 (runtime `e5a0f153665a`) on
+macOS arm64. Discovery accepts file-local namespace aliases in test and hook
+signatures. The compiler probes cover UFCS lookup through the receiver's
+namespace and a matching assertion overload alongside an unrelated local overload.
+
+On macOS arm64, `task test` passed all 25 independent verification steps.
+`task check` passed 404 repository cases, four basic consumer cases, and style
+checks on 195 shipping Goose files. An external consumer using the installed
+CLI and runtime returned 0 with all four cases passing and 1 after an injected
+assertion failure.
+
+The Linux x86_64 release also built the CLI and passed all four basic consumer
+cases on Ubuntu 24.04 with GCC 14.2 in both debug and optimized profiles.
+Strict gcov coverage completed in both profiles. The debug report covered both
+calculator functions. GCC eliminated their symbols in the optimized build.
+
+The [v2026.4 Linux verification record](upgrading_goose_v2026.4.md) documents
+the previous baseline.
 
 ## Historical v2026.3 baseline
 
@@ -35,10 +50,10 @@ Its built-in assertions independently verify these properties:
 - The public spelling remains `goosetest::Test` and `t.assert_eq(expected, actual)`.
   Implementations and the generic `goosetest::run_case<F>` boundary are namespaced.
   Only the assertion bridge is global; execution stays explicitly qualified.
-- UFCS searches the caller namespace, then globals. It does **not** search the
-  receiver type's namespace. The bridge works from two different user namespaces.
-  A same-named user function hides the entire global overload set, even if its
-  signature is incompatible. Qualify `goosetest::assert_eq(t, ...)` in such a scope.
+- UFCS resolves a method in the receiver type's namespace. The compatibility
+  probes call `value.read_number()` from global scope and `t.assert_eq(1, 2)`
+  from a namespace that also declares a one-argument `assert_eq`. The latter
+  reaches the framework boundary and records the expected failure.
 - `return from goosetest::run_case` crosses generic assertion/bridge calls, stops
   the body and remaining boundary block, and resumes after the intended boundary.
   Nested boundaries catch at the nearest matching invocation. A following case
@@ -57,10 +72,7 @@ Its built-in assertions independently verify these properties:
   calls to namespaced helpers must be qualified.
 
 Use the installed `docs/packages.md`, `docs/reference.md`, and
-`docs/goose_spec.md` as language evidence. Current online UFCS or `defer` examples
-may describe a newer compiler. This release's installed specification provides
-no `defer` contract on which this project relies. Cleanup must be explicit around
-recovery boundaries; no cleanup guarantee is inferred for aborts or process exit.
+`docs/goose_spec.md` as language evidence. The runtime performs cleanup explicitly around recovery boundaries.
 
 The runtime remains standard-library-only. Native process/filesystem adapters
 belong to the CLI platform boundary; importing the assertion package does not
@@ -71,7 +83,8 @@ link those adapters. The compiler-contract fixture itself adds no native adapter
 The normative guide is `/Users/bob/repos/goosefmt/docs/styleguide.md`.
 The root `.goosefmt.toml` adopts that repository's settings supported by the
 installed formatter: 4 spaces, 120 columns, 500 lines per file, at most 6 parameters
-and 3 return values, naming and all available formatting rules enabled.
+and 3 return values, and naming checks. The project permits implementation
+comments and the annotations used for test discovery.
 
 The installed formatter rejects the newer configuration keys listed as comments
 in `.goosefmt.toml`, including `max_function_lines = 70` and `function_length`.
@@ -118,7 +131,7 @@ Prerequisites on `PATH`: the pinned `goose` compiler, `clang`, Ruby, `goosefmt`,
 and Task. Linux in-process compilation also needs libc development headers. Use
 an unprivileged user because permission-denial checks must actually fail access.
 Native adapter support has
-been verified on macOS arm64 with v2026.3 and Linux x86_64 with v2026.4; Windows
+been verified on macOS arm64 with v2026.5 and Linux x86_64 with v2026.4; Windows
 remains unverified.
 
 From a clean checkout's root:
