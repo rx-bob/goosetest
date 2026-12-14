@@ -147,23 +147,38 @@ fn runner_spec(options: arguments::Options&, configuration: config::Configuratio
             packages: buffers.packages,
         };
     }
-    var setup = generation::EntryHook {
-    };
-    var teardown = generation::EntryHook {
-    };
+    var setup = generation::EntryHook {};
+    var teardown = generation::EntryHook {};
+    var seed_roots: generation::SeedRoot[..64] = [];
     if target_index >= 0 {
         let configured = configuration.targets[target_index];
         setup = entry_hook(root_inputs::hook(config::target_setup(configuration, configured)));
         teardown = entry_hook(root_inputs::hook(config::target_teardown(configuration, configured)));
+        collect_seed_roots(configuration, target_index, seed_roots);
     }
     return generation::RootSpec {
         packages: buffers.packages,
         goosetest_source: buffers.runtime[..],
         setup: setup,
         teardown: teardown,
+        seed_roots: seed_roots,
         completion_path: "",
         fail_fast: options.fail_fast,
     };
+}
+
+fn collect_seed_roots(
+    configuration: config::Configuration&, target_index: i64, out: generation::SeedRoot[..64]&
+) {
+    for root in configuration.roots {
+        if root.target == target_index && root.kind == config::TestKind.Fuzz
+            && root.seeds.offset >= 0 && out.len < 64 {
+                out.push(generation::SeedRoot {
+                    root: config::text_value(configuration, root.path),
+                    seeds: config::text_value(configuration, root.seeds),
+                });
+        }
+    }
 }
 
 fn resolve_runtime(options: arguments::Options&, declared: u8[:], environment: u8[:],

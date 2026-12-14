@@ -16,7 +16,8 @@ struct Span {
 enum RootKind {
     Source,
     Unit,
-    Integration
+    Integration,
+    Fuzz
 }
 struct SourceFile {
     path: Span,
@@ -102,8 +103,7 @@ struct SourceLocation {
 }
 struct ScanError {
     issue: SyntaxIssue = SyntaxIssue.None,
-    location: SourceLocation = SourceLocation {
-    }
+    location: SourceLocation = SourceLocation {}
 }
 
 enum SyntaxIssue {
@@ -145,6 +145,7 @@ enum SyntaxIssue {
     ParameterList,
     FunctionModifiers,
     TestSignature,
+    FuzzSignature,
     HookSignature,
     DuplicateHook,
     MissingNamespace,
@@ -163,8 +164,7 @@ enum SyntaxIssue {
 }
 
 fn new_inventory(
-    buffers: InventoryBuffers&, limits: Limits = Limits {
-    }
+    buffers: InventoryBuffers&, limits: Limits = Limits {}
 ) -> Inventory {
     assert(buffers.files.len == 0);
     assert(buffers.roots.len == 0);

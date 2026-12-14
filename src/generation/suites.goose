@@ -9,24 +9,29 @@ import src.generation.model;
 import src.generation.suite_hooks;
 import src.generation.validation;
 
-fn emit_case(output: Output&, manifest: discovery::Manifest&, index: i64, executable: bool, selected: bool) {
+fn emit_case(
+    output: Output&, manifest: discovery::Manifest&, index: i64, executable: bool, selected: bool,
+    seed_base: const u8[:] = "testdata/fuzz"
+) {
     let entry = manifest.cases[index];
     let suite = manifest.suites[entry.suite_index];
     var out: u8[>..] = [];
     format(out, "// Generated case helper ", index, "; edit the original test source.\n");
     if has_suite_hooks(suite) {
         emit_suite_wrapper(out, manifest, index, executable);
-        emit_case_body(out, manifest, index, selected);
+        emit_case_body(out, manifest, index, selected, seed_base);
     } else {
         format(out, "fn gt_case_", index, "(t: goosetest::Test&) {\n");
-        emit_case_body(out, manifest, index, selected);
+        emit_case_body(out, manifest, index, selected, seed_base);
     }
     emit_source_helpers(out, manifest, index);
     append_source(output, out);
 }
 
 // Unselected and disabled cases keep the whole call path visible behind `if false`.
-fn emit_case_body(out: u8[>..]&, manifest: discovery::Manifest&, index: i64, selected: bool) {
+fn emit_case_body(
+    out: u8[>..]&, manifest: discovery::Manifest&, index: i64, selected: bool, seed_base: const u8[:]
+) {
     let entry = manifest.cases[index];
     let suite = manifest.suites[entry.suite_index];
     let namespace_name = discovery::manifest_text(manifest, suite.namespace_name);
@@ -54,12 +59,29 @@ fn emit_case_body(out: u8[>..]&, manifest: discovery::Manifest&, index: i64, sel
     if !entry.disabled {
         emit_fail_fast(out);
     }
-    if entry.uses_fixture {
+    if entry.is_fuzz {
+        emit_fuzz_case(out, seed_base, namespace_name, function_name, entry.uses_context);
+    } else if entry.uses_fixture {
         emit_fixture(out, namespace_name, function_name, suite);
     } else {
         format(out, "    goosetest::execute_case(t, identity) {\n        ", namespace_name, "::",
             function_name, "(t);\n    }\n}\n\n");
     }
+}
+
+fn emit_fuzz_case(
+    out: u8[>..]&, seed_base: const u8[:], namespace_name: u8[:], function_name: u8[:],
+    uses_context: bool
+) {
+    out.append("    goosetest::execute_case(t, identity) {\n");
+    format(out, "        gt_fuzz_replay(\"", literal(seed_base), "/", literal(namespace_name), "/",
+        literal(function_name), "\") {\n");
+    if uses_context {
+        format(out, "            seed => ", namespace_name, "::", function_name, "(t, seed)\n");
+    } else {
+        format(out, "            seed => ", namespace_name, "::", function_name, "(seed)\n");
+    }
+    out.append("        };\n    }\n}\n\n");
 }
 
 fn emit_fail_fast(out: u8[>..]&) {

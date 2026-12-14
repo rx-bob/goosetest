@@ -48,7 +48,7 @@ fn reserved_namespace(name: u8[:]) -> bool {
 }
 
 fn valid_path(path: u8[:], kind: discovery::RootKind, configured: bool = false) -> bool {
-    if path.len > 100 || !discovery::test_filename(path) {
+    if path.len > 100 || !discovery::suite_filename(path, kind) {
         return false;
     }
     if !configured && kind == discovery::RootKind.Unit {
@@ -59,13 +59,16 @@ fn valid_path(path: u8[:], kind: discovery::RootKind, configured: bool = false) 
         if path.len < 12 || path[..12] != "integration/" {
             return false;
         }
+    } else if !configured && kind == discovery::RootKind.Fuzz {
+        if path.len < 5 || path[..5] != "fuzz/" {
+            return false;
+        }
     } else if kind == discovery::RootKind.Source {
         return false;
     }
     let stem = path[..path.len - 6];
     var start: i64 = 0;
-    for byte,
-    index in stem {
+    for byte, index in stem {
         if byte == '/' {
             if !identifier(stem[start..index]) {
                 return false;
@@ -80,10 +83,10 @@ fn import_path(path: u8[:]) -> u8[>..] {
     var result: u8[>..] = [];
     for byte in path[..path.len - 6] {
         result.push(if byte == '/' {
-                '.'
-            } else {
-                byte
-            });
+            '.'
+        } else {
+            byte
+        });
     }
     return result;
 }

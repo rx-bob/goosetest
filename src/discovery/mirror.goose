@@ -83,8 +83,7 @@ fn audit_mirrors(audit: MirrorAudit&, inventory: Inventory&, target_index: i64 =
     }
     var sources: i64[>..] = [];
     var tests: i64[>..] = [];
-    for file,
-    index in inventory.files {
+    for file, index in inventory.files {
         if target_index >= 0 && file.target != target_index {
             continue;
         }
@@ -92,20 +91,20 @@ fn audit_mirrors(audit: MirrorAudit&, inventory: Inventory&, target_index: i64 =
             if !inventory.configured || file.pair >= 0 {
                 sources.push(index);
             }
-        } else if !test_filename(path_text(inventory, file.path)) {
+        } else if !suite_filename(path_text(inventory, file.path), file.kind) {
             if !inventory.configured {
                 audit.records.push(MirrorRecord {
-                        kind: MirrorKind.BadTestName,
-                        test_index: index,
-                        ..
-                    });
+                    kind: MirrorKind.BadTestName,
+                    test_index: index,
+                    ..
+                });
                 audit.bad_names += 1;
             }
         } else if file.kind == RootKind.Unit {
             if !inventory.configured || file.pair >= 0 {
                 tests.push(index);
             }
-        } else {
+        } else if file.kind == RootKind.Integration {
             audit.integration_files += 1;
         }
     }
@@ -139,10 +138,10 @@ fn merge_mirrors(audit: MirrorAudit&, inventory: Inventory&, sources: i64[:], te
             let test_pair = inventory.files[tests[test]].pair;
             if source_pair == test_pair && left == right {
                 audit.records.push(MirrorRecord {
-                        kind: MirrorKind.Matched,
-                        source_index: sources[source],
-                        test_index: tests[test]
-                    });
+                    kind: MirrorKind.Matched,
+                    source_index: sources[source],
+                    test_index: tests[test]
+                });
                 audit.matched += 1;
                 source += 1;
                 test += 1;
@@ -159,19 +158,19 @@ fn merge_mirrors(audit: MirrorAudit&, inventory: Inventory&, sources: i64[:], te
 
 fn record_missing(audit: MirrorAudit&, index: i64) {
     audit.records.push(MirrorRecord {
-            kind: MirrorKind.MissingTest,
-            source_index: index,
-            ..
-        });
+        kind: MirrorKind.MissingTest,
+        source_index: index,
+        ..
+    });
     audit.missing += 1;
 }
 
 fn record_orphan(audit: MirrorAudit&, index: i64) {
     audit.records.push(MirrorRecord {
-            kind: MirrorKind.OrphanTest,
-            test_index: index,
-            ..
-        });
+        kind: MirrorKind.OrphanTest,
+        test_index: index,
+        ..
+    });
     audit.orphaned += 1;
 }
 
@@ -247,8 +246,7 @@ fn inspect_project(audit: MirrorAudit&, manifest: Manifest&, inventory: Inventor
                 break;
             }
         }
-        syntax_fail(manifest, path, SourceLocation {
-            }, SyntaxIssue.NoCases);
+        syntax_fail(manifest, path, SourceLocation {}, SyntaxIssue.NoCases);
     }
 }
 

@@ -37,6 +37,7 @@ fn scan(inventory: Inventory&, project: u8[:]) {
     scan_root(inventory, fd, "src", RootKind.Source, 0);
     scan_root(inventory, fd, "test", RootKind.Unit, 0);
     scan_root(inventory, fd, "integration", RootKind.Integration, -1);
+    scan_root(inventory, fd, "fuzz", RootKind.Fuzz, -1);
     let closed = filesystem::close_project(fd);
     if closed < 0 {
         fail(inventory, Error.CloseProject, project, -(closed as i64));
@@ -47,7 +48,7 @@ fn scan(inventory: Inventory&, project: u8[:]) {
     sort(inventory.files) {
         left,
         right =>
-        bytewise_less(path_text(inventory, left.path), path_text(inventory, right.path))
+            bytewise_less(path_text(inventory, left.path), path_text(inventory, right.path))
     };
     inventory.complete = true;
 }
@@ -123,10 +124,10 @@ fn copy_target_exclusions(inventory: Inventory&, configuration: config::Configur
         };
         inventory.paths.append(normalized);
         inventory.exclusions.push(ExclusionRule {
-                path: span,
-                target: target_index,
-                directory: item.directory,
-            });
+            path: span,
+            target: target_index,
+            directory: item.directory,
+        });
     }
     if target.policy == config::MirrorPolicy.Strict {
         inventory.mirror_disabled = false;
@@ -141,6 +142,8 @@ fn scan_configured_target(
         let root = configuration.roots[index];
         let kind = if root.kind == config::TestKind.Unit {
             RootKind.Unit
+        } else if root.kind == config::TestKind.Fuzz {
+            RootKind.Fuzz
         } else {
             RootKind.Integration
         };
@@ -150,21 +153,21 @@ fn scan_configured_target(
             -1
         };
         scan_configured_root(inventory, fd, ConfiguredRoot {
-                name: config::text_value(configuration, root.path),
-                kind: kind,
-                target: target_index,
-                pair: pair,
-            });
+            name: config::text_value(configuration, root.path),
+            kind: kind,
+            target: target_index,
+            pair: pair,
+        });
     }
     if target.policy == config::MirrorPolicy.Strict {
         for index in target.pair_start..target.pair_start + target.pair_count {
             let pair = configuration.pairs[index];
             scan_configured_root(inventory, fd, ConfiguredRoot {
-                    name: config::text_value(configuration, pair.source),
-                    kind: RootKind.Source,
-                    target: target_index,
-                    pair: index,
-                });
+                name: config::text_value(configuration, pair.source),
+                kind: RootKind.Source,
+                target: target_index,
+                pair: index,
+            });
         }
     }
 }
@@ -195,19 +198,19 @@ fn scan_configured_root(inventory: Inventory&, fd: i32, root_request: Configured
     }
     let root = inventory.roots.len;
     inventory.roots.push(RootRecord {
-            path: path,
-            kind: root_request.kind,
-            target: root_request.target,
-            pair: root_request.pair
-        });
+        path: path,
+        kind: root_request.kind,
+        target: root_request.target,
+        pair: root_request.pair
+    });
     var stack: DirectoryFrame[>..<] = [];
     stack.push(DirectoryFrame {
-            handle: handle,
-            path: path,
-            depth: 0,
-            root: root,
-            target: root_request.target
-        });
+        handle: handle,
+        path: path,
+        depth: 0,
+        root: root,
+        target: root_request.target
+    });
     walk(inventory, stack);
     close_stack(inventory, stack);
 }
@@ -286,7 +289,7 @@ fn is_excluded(inventory: Inventory&, target: i64, path: u8[:]) -> bool {
         }
         if rule.directory && (path == prefix || (path.len > prefix.len && path[..prefix.len] == prefix
             && path[prefix.len] == '/')) {
-            return true;
+                return true;
         }
     }
     return false;
@@ -298,7 +301,7 @@ fn scan_root(inventory: Inventory&, fd: i32, name: u8[:], kind: RootKind, pair: 
     }
     let entry = filesystem::kind(fd, name);
     if filesystem::missing(entry) != 0 {
-        if kind != RootKind.Integration {
+        if kind != RootKind.Integration && kind != RootKind.Fuzz {
             fail(inventory, Error.MissingRoot, name, -(entry as i64));
         }
         return;
@@ -321,11 +324,11 @@ fn scan_root(inventory: Inventory&, fd: i32, name: u8[:], kind: RootKind, pair: 
     }
     let root = inventory.roots.len;
     inventory.roots.push(RootRecord {
-            path: path,
-            kind: kind,
-            target: -1,
-            pair: pair
-        });
+        path: path,
+        kind: kind,
+        target: -1,
+        pair: pair
+    });
     let handle = filesystem::open_directory(fd, name);
     if handle < 0 {
         fail(inventory, Error.OpenDirectory, name, -handle);
@@ -333,12 +336,12 @@ fn scan_root(inventory: Inventory&, fd: i32, name: u8[:], kind: RootKind, pair: 
     }
     var stack: DirectoryFrame[>..<] = [];
     stack.push(DirectoryFrame {
-            handle: handle,
-            path: path,
-            depth: 0,
-            root: root,
-            target: -1,
-        });
+        handle: handle,
+        path: path,
+        depth: 0,
+        root: root,
+        target: -1,
+    });
     walk(inventory, stack);
     close_stack(inventory, stack);
 }
@@ -387,11 +390,11 @@ fn visit(inventory: Inventory&, stack: DirectoryFrame[>..<]&, name: u8[:], entry
         return;
     }
     let root_kind = inventory.roots[frame.root].kind;
-    if inventory.configured && entry == filesystem::FILE && root_kind != RootKind.Source && !test_filename(name) {
+    let admitted = root_kind == RootKind.Source || suite_filename(name, root_kind);
+    if inventory.configured && entry == filesystem::FILE && !admitted {
         return;
     }
-    if inventory.configured && entry == filesystem::SYMLINK
-        && root_kind != RootKind.Source && !test_filename(name) && !goose_file(name) {
+    if inventory.configured && entry == filesystem::SYMLINK && !admitted && !goose_file(name) {
         return;
     }
     if entry == filesystem::SYMLINK {
@@ -405,18 +408,19 @@ fn visit(inventory: Inventory&, stack: DirectoryFrame[>..<]&, name: u8[:], entry
     let parent = filesystem::directory_fd(frame.handle);
     if entry == filesystem::DIRECTORY {
         descend(inventory, stack, parent, name, DirectoryFrame {
-                handle: 0,
-                path: stored,
-                depth: depth,
-                root: frame.root,
-                target: frame.target,
-            });
-    } else if goose_file(name) && (root_kind == RootKind.Source || !inventory.configured || test_filename(name)) {
-        if !import_segment(name[..name.len - 6]) {
-            fail(inventory, Error.InvalidImport, path);
-            return;
-        }
-        read_source(inventory, parent, name, stored, root_kind, frame.root);
+            handle: 0,
+            path: stored,
+            depth: depth,
+            root: frame.root,
+            target: frame.target,
+        });
+    } else if goose_file(name) && (root_kind == RootKind.Source || !inventory.configured
+        || suite_filename(name, root_kind)) {
+            if !import_segment(name[..name.len - 6]) {
+                fail(inventory, Error.InvalidImport, path);
+                return;
+            }
+            read_source(inventory, parent, name, stored, root_kind, frame.root);
     }
 }
 
@@ -432,12 +436,12 @@ fn descend(inventory: Inventory&, stack: DirectoryFrame[>..<]&, parent: i32, nam
         return;
     }
     stack.push(DirectoryFrame {
-            handle: handle,
-            path: frame.path,
-            depth: frame.depth,
-            root: frame.root,
-            target: frame.target,
-        });
+        handle: handle,
+        path: frame.path,
+        depth: frame.depth,
+        root: frame.root,
+        target: frame.target,
+    });
 }
 
 fn read_source(inventory: Inventory&, parent: i32, name: u8[:], path: Span, kind: RootKind, root: i64) {
@@ -470,13 +474,13 @@ fn read_source(inventory: Inventory&, parent: i32, name: u8[:], path: Span, kind
         };
         inventory.sources.append(source);
         inventory.files.push(SourceFile {
-                path: path,
-                source: contents,
-                kind: kind,
-                root: root,
-                pair: inventory.roots[root].pair,
-                target: inventory.roots[root].target,
-            });
+            path: path,
+            source: contents,
+            kind: kind,
+            root: root,
+            pair: inventory.roots[root].pair,
+            target: inventory.roots[root].target,
+        });
     }
 }
 

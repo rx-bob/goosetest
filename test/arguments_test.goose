@@ -6,6 +6,7 @@ import std;
 import goosetest;
 import src.arguments;
 import src.discovery.selection;
+import src.fuzz.engine;
 
 fn test_valid(outer: goosetest::Test&) {
     var project: u8[>..] = [];
@@ -408,4 +409,18 @@ fn test_keep_generated_flag(outer: goosetest::Test&) {
     invalid(["list", "--keep-generated"]);
     invalid(["check-mirror", "--keep-generated"]);
     invalid(["test", "--keep-generated", "--keep-generated"]);
+}
+
+fn test_fuzz_engine_flag(outer: goosetest::Test&) {
+    var project: u8[>..] = [];
+    var options = arguments::new_options(project);
+    arguments::consume(options, "fuzz");
+    arguments::consume(options, "--fuzz-engine");
+    arguments::consume(options, "honggfuzz");
+    arguments::finish(options);
+    assert(options.error.len == 0);
+    assert(options.fuzz_engine == fuzz_engine::Engine.Honggfuzz);
+    invalid(["test", "--fuzz-engine", "honggfuzz"]);
+    invalid(["fuzz", "--fuzz-engine", "unknown"]);
+    invalid(["fuzz", "--fuzz-engine", "libfuzzer", "--fuzz-engine", "honggfuzz"]);
 }

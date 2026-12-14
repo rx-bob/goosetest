@@ -14,6 +14,10 @@ struct EntryHook {
     namespace_name: const u8[:] = "",
     fn_name: const u8[:] = "",
 }
+struct SeedRoot {
+    root: const u8[:] = "",
+    seeds: const u8[:] = "",
+}
 // Everything the authored package root used to declare, minus the executable entry itself.
 struct RootSpec {
     packages: const PackageImport[:],
@@ -22,6 +26,7 @@ struct RootSpec {
     },
     teardown: EntryHook = EntryHook {
     },
+    seed_roots: SeedRoot[..64] = [],
     completion_path: const u8[:] = "",
     fail_fast: bool = false,
 }
@@ -81,6 +86,22 @@ fn source_identity_path(manifest: discovery::Manifest&, path: u8[:]) -> u8[>..] 
         return str(path);
     }
     return str(target, "::", path);
+}
+
+fn seed_base_for(spec: RootSpec, suite_path: const u8[:]) -> const u8[:] {
+    var best_len: i64 = -1;
+    var best_index: i64 = -1;
+    for entry, index in spec.seed_roots {
+        if suite_path.len > entry.root.len && suite_path[..entry.root.len] == entry.root
+            && suite_path[entry.root.len] == '/' && entry.root.len > best_len {
+                best_len = entry.root.len;
+                best_index = index;
+        }
+    }
+    if best_index >= 0 {
+        return spec.seed_roots[best_index].seeds;
+    }
+    return "testdata/fuzz";
 }
 
 fn status(output: Output&) -> i32 {

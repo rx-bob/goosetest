@@ -19,8 +19,7 @@ struct Parser {
     inline_count: i64 = 0,
     prefix_started: bool = false,
     seen_declaration: bool = false,
-    metadata: Metadata = Metadata {
-    },
+    metadata: Metadata = Metadata {},
 }
 struct Signature {
     count: i64 = 0,
@@ -39,8 +38,7 @@ fn here(parser: Parser&) -> SourceLocation {
     if parser.tokens.len > 0 {
         return parser.tokens[parser.tokens.len - 1].location;
     }
-    return SourceLocation {
-    };
+    return SourceLocation {};
 }
 
 fn parse_error(parser: Parser&, issue: SyntaxIssue) {
@@ -94,8 +92,7 @@ fn identifier(parser: Parser&) -> Token {
     parse_error(parser, SyntaxIssue.Identifier);
     return Token {
         kind: TokenKind.Identifier,
-        span: Span {
-        },
+        span: Span {},
         location: here(parser),
         end_line: here(parser).line,
         ..
@@ -114,7 +111,7 @@ fn is_context_namespace(parser: Parser&, name: u8[:]) -> bool {
     return false;
 }
 
-// 1 is Test&, 2 is local Fixture&; parameter names never affect identity.
+// 1 is Test&, 2 is local Fixture&, 3 is const u8[:] / u8[:]; parameter names never affect identity.
 fn parameter(parser: Parser&) -> i32 {
     identifier(parser);
     if !take(parser, ":") {
@@ -124,29 +121,43 @@ fn parameter(parser: Parser&) -> i32 {
     var kind: i32 = 0;
     if is_context_namespace(parser, text_at(parser)) {
         parser.at += 1;
-        if !take(parser, "::") {
-            return 0;
-        }
-        if !take(parser, "Test") {
+        if !take(parser, "::") || !take(parser, "Test") || !take(parser, "&") {
             return 0;
         }
         kind = 1;
     } else if text_at(parser) == "Fixture" {
         parser.at += 1;
+        if !take(parser, "&") {
+            return 0;
+        }
         kind = 2;
+    } else if byte_slice_parameter(parser) {
+        kind = 3;
     } else {
         parse_error(parser, SyntaxIssue.ParameterType);
-        return 0;
-    }
-    if !take(parser, "&") {
         return 0;
     }
     return kind;
 }
 
+fn byte_slice_parameter(parser: Parser&) -> bool {
+    if text_at(parser) == "const" {
+        parser.at += 1;
+        skip_comments(parser);
+    }
+    if text_at(parser) != "u8" {
+        return false;
+    }
+    parser.at += 1;
+    skip_comments(parser);
+    if !take(parser, "[") || !take(parser, ":") || !take(parser, "]") {
+        return false;
+    }
+    return true;
+}
+
 fn parse_signature(parser: Parser&) -> Signature {
-    var signature = Signature {
-    };
+    var signature = Signature {};
     if !take(parser, "(") {
         return signature;
     }
@@ -180,6 +191,11 @@ fn test_signature(signature: Signature) -> bool {
     return signature.first == 1 && (signature.count == 1 || (signature.count == 2 && signature.second == 2));
 }
 
+fn fuzz_signature(signature: Signature) -> bool {
+    return (signature.count == 1 && signature.first == 3)
+        || (signature.count == 2 && signature.first == 1 && signature.second == 3);
+}
+
 fn hook_signature(name: u8[:], signature: Signature) -> bool {
     if name == "before_all" || name == "after_all" {
         return signature.count == 0 || (signature.count == 1 && signature.first == 1);
@@ -194,6 +210,10 @@ fn hook_name(name: u8[:]) -> bool {
 
 fn test_name(name: u8[:]) -> bool {
     return name.len >= 5 && name[..5] == "test_";
+}
+
+fn fuzz_name(name: u8[:]) -> bool {
+    return name.len >= 6 && name[..5] == "fuzz_";
 }
 
 fn skip_group(parser: Parser&) {

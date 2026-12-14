@@ -328,6 +328,31 @@ int32_t gt_stage_workspace(gt_stage_slice project_slice, gt_stage_slice base_sli
     return lock;
 }
 
+int32_t gt_stage_ensure_dir(gt_stage_slice path_slice) {
+    char path[GT_WORKSPACE_PATH];
+    int error = gt_stage_path(path_slice, path, sizeof path, 0);
+    if (error) return -error;
+    if (path[0] != '/') return -EINVAL;
+    error = ensure_base(path);
+    return error ? -error : 0;
+}
+
+int32_t gt_stage_symlink(gt_stage_slice target_slice, gt_stage_slice link_slice) {
+    char target[GT_WORKSPACE_PATH], link_path[GT_WORKSPACE_PATH];
+    int error = gt_stage_path(target_slice, target, sizeof target, 0);
+    if (!error) error = gt_stage_path(link_slice, link_path, sizeof link_path, 0);
+    if (error) return -error;
+    if (target[0] != '/' || link_path[0] != '/') return -EINVAL;
+    struct stat info;
+    if (lstat(link_path, &info) == 0) {
+        if (!S_ISLNK(info.st_mode)) return -EEXIST;
+        if (unlink(link_path) < 0 && errno != ENOENT) return -errno;
+    } else if (errno != ENOENT) {
+        return -errno;
+    }
+    return symlink(target, link_path) < 0 ? -errno : 0;
+}
+
 int32_t gt_stage_prepare_dirs(gt_stage_slice workspace_slice, gt_stage_slice target_slice,
     gt_stage_slice profile_slice, int32_t coverage) {
     char workspace[GT_WORKSPACE_PATH], target[NAME_MAX + 1], profile[64];

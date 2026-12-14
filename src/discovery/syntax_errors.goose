@@ -126,7 +126,7 @@ fn declaration_message(issue: SyntaxIssue) -> const u8[:] {
             return "expected an unqualified identifier";
         },
         ParameterType => {
-            return "expected goosetest::Test& or local Fixture&";
+            return "expected goosetest::Test&, local Fixture&, or const u8[:]";
         },
         ParameterCount => {
             return "at most two parameters are supported";
@@ -160,6 +160,9 @@ fn declaration_message(issue: SyntaxIssue) -> const u8[:] {
         },
         TestSignature => {
             return "test requires Test& and optional local Fixture&";
+        },
+        FuzzSignature => {
+            return "fuzz requires (const u8[:]) or (Test&, const u8[:])";
         },
         HookSignature => {
             return "unsupported lifecycle hook signature";

@@ -16,10 +16,10 @@ extern fn prepare_dirs_native(workspace: const u8[:], target: const u8[:], profi
 
 fn prepare_dirs(workspace: const u8[:], target: const u8[:], profile: const u8[:], coverage: bool) -> i32 {
     return prepare_dirs_native(workspace, target, profile, if coverage {
-            1
-        } else {
-            0
-        });
+        1
+    } else {
+        0
+    });
 }
 
 // Atomically replace a sentinel-owned ephemeral root file in the project directory.
@@ -64,4 +64,18 @@ extern fn contended_native(error: i32) -> i32 = "gt_stage_contended";
 
 fn contended(error: i32) -> bool {
     return contended_native(error) != 0;
+}
+
+// Create an absolute directory path and any missing parent components.
+extern fn ensure_dir_native(path: const u8[:]) -> i32 = "gt_stage_ensure_dir";
+
+fn ensure_dir(path: const u8[:]) -> i32 {
+    return ensure_dir_native(path);
+}
+
+// Create or replace a symlink at link_path pointing to target (both absolute).
+extern fn ensure_symlink_native(target: const u8[:], link_path: const u8[:]) -> i32 = "gt_stage_symlink";
+
+fn ensure_symlink(target: const u8[:], link_path: const u8[:]) -> i32 {
+    return ensure_symlink_native(target, link_path);
 }

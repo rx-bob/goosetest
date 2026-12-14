@@ -79,8 +79,7 @@ fn record_path(inventory: Inventory&, path: u8[:], depth: i64) -> Span {
         fail(inventory, Error.PathStorageLimit, path, 0, inventory.limits.max_path_storage_bytes);
     }
     if inventory.error != Error.None {
-        return Span {
-        };
+        return Span {};
     }
     let span = Span {
         offset: inventory.paths.len,
@@ -97,4 +96,22 @@ fn test_filename(path: u8[:]) -> bool {
         return false;
     }
     return path[path.len - 12] != '/';
+}
+
+// Fuzz roots admit named *_fuzz.goose or *_test.goose suites.
+fn fuzz_filename(path: u8[:]) -> bool {
+    if test_filename(path) {
+        return true;
+    }
+    if path.len <= 11 || path[path.len - 11..] != "_fuzz.goose" {
+        return false;
+    }
+    return path[path.len - 12] != '/';
+}
+
+fn suite_filename(path: u8[:], kind: RootKind) -> bool {
+    if kind == RootKind.Fuzz {
+        return fuzz_filename(path);
+    }
+    return test_filename(path);
 }

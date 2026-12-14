@@ -20,6 +20,7 @@ import src.discovery.selection;
 import src.execution.command;
 import src.execution.pipeline;
 import src.execution.targets;
+import src.fuzz.runner;
 import src.platform.filesystem;
 import src.platform.staging;
 
@@ -39,13 +40,8 @@ struct RenderInput {
 fn run(options: arguments::Options&) -> i32 {
     if options.error.len > 0 {
         write_stderr(str("ERROR: ", options.error, "\n", arguments::help_text()));
-        // A usage error after the test command is recognized is still a run that ends before
-        // any target, so it must not leave a previous successful report looking current. An
-        // error that occurs before the command token leaves the report untouched: the run
-        // cannot be attributed to test. A malformed --project value is also not attributable
-        // to a directory, so it never writes a report under an unrelated cwd.
-        if options.command == arguments::Command.Test
-            && (!options.project_seen || options.project.len > 0) {
+        // A usage error after the test command must not leave a previous report looking current.
+        if options.command == arguments::Command.Test && (!options.project_seen || options.project.len > 0) {
             arguments::report_defaults(options);
             abandon_run(options, false);
         }
@@ -77,12 +73,7 @@ fn run(options: arguments::Options&) -> i32 {
     return run_project(options, configuration);
 }
 
-// The C compiler inherits SOURCE_DATE_EPOCH and rejects anything outside its own range, so
-// an invalid value would fail the build before the report could fall back. Presence and
-// emptiness are separate: POSIX getenv returns an empty string for a set-but-empty variable,
-// and the compiler inherits that empty value, so only an unset variable is acceptable.
-// Validation happens once, as a usage error, so the diagnostic names the variable instead of
-// a compiler error. Other commands never build and never consult the variable.
+// Keep SOURCE_DATE_EPOCH validated once before compilation.
 fn valid_epoch() -> bool {
     var raw: u8[>..] = [];
     if !env("SOURCE_DATE_EPOCH", raw) {
@@ -161,13 +152,16 @@ fn run_selected(
     if options.command == arguments::Command.Test {
         return execute_targets(options, configuration, inventory, selected, match_counts, executable_counts);
     }
+    if options.command == arguments::Command.Fuzz {
+        return fuzz::run_locked(options, configuration, inventory, selected);
+    }
     var status: i32 = 0;
     for target_index in selected {
         let target = targets::selected_target(configuration, target_index, "");
         let result = render_report_target(options, inventory, RenderInput {
-                target_index: target_index,
-                target: target
-            });
+            target_index: target_index,
+            target: target
+        });
         if result.status == 2 {
             return 2;
         }
@@ -205,17 +199,17 @@ fn execute_targets(
     var coverage_files: coverage::Span[>..] = [];
     var coverage_targets: coverage::TargetRecord[>..] = [];
     var collector = coverage::new_collector(coverage::CollectorConfig {
-            enabled: !options.no_coverage,
-            configured: configuration.configured,
-            project: options.project,
-            output: options.coverage_output,
-            profile: arguments::profile_name(options.profile),
-            suite: selection::suite_name(options.suite),
-            filter: options.filter,
-            filtered: options.filter.len > 0 || options.suite != selection::Suite.All,
-            fail_fast: options.fail_fast,
-            strict: options.coverage_strict,
-        }, coverage_arena, coverage_hits, coverage_files, coverage_targets);
+        enabled: !options.no_coverage,
+        configured: configuration.configured,
+        project: options.project,
+        output: options.coverage_output,
+        profile: arguments::profile_name(options.profile),
+        suite: selection::suite_name(options.suite),
+        filter: options.filter,
+        filtered: options.filter.len > 0 || options.suite != selection::Suite.All,
+        fail_fast: options.fail_fast,
+        strict: options.coverage_strict,
+    }, coverage_arena, coverage_hits, coverage_files, coverage_targets);
     run_selected_targets(options, configuration, inventory, execution, results, collector);
     var status = targets::aggregate(results);
     let closed = filesystem::close_project(fd);
@@ -236,7 +230,7 @@ fn execute_targets(
     for result in results {
         if result.state == targets::State.NotRun || result.state == targets::State.Incomplete
             || result.state == targets::State.Cancelled {
-            incomplete_run = true;
+                incomplete_run = true;
         }
     }
     let completion = coverage::finish_report(collector, status, incomplete_run);
@@ -251,31 +245,31 @@ fn execute_targets(
 
 fn record_missing_targets(configuration: config::Configuration&, selected: i64[:],
     results: targets::Result[:], collector: coverage::Collector&) {
-    if !collector.config.enabled {
-        return;
-    }
-    for target_index, offset in selected {
-        let state = results[offset].state;
-        if state != targets::State.Incomplete && state != targets::State.Cancelled {
-            continue;
+        if !collector.config.enabled {
+            return;
         }
-        let target = targets::selected_target(configuration, target_index, "");
-        let label = command::target_label(target);
-        if coverage::has_target(collector, label) {
-            continue;
+        for target_index, offset in selected {
+            let state = results[offset].state;
+            if state != targets::State.Incomplete && state != targets::State.Cancelled {
+                continue;
+            }
+            let target = targets::selected_target(configuration, target_index, "");
+            let label = command::target_label(target);
+            if coverage::has_target(collector, label) {
+                continue;
+            }
+            // Failures that reach a recording site carry their own bounded stage cause and the
+            // prepared plan's toolchain; this backstop covers a selected target that ends
+            // incomplete or cancelled without any record at all, so the report never omits it.
+            let message: const u8[:] = if state == targets::State.Cancelled {
+                "target was cancelled before coverage collection"
+            } else {
+                "target did not reach coverage collection"
+            };
+            coverage::add_failure(collector, label, coverage::TargetStatus.Failed, message, "",
+                coverage::Backend.Unknown);
         }
-        // Failures that reach a recording site carry their own bounded stage cause and the
-        // prepared plan's toolchain; this backstop covers a selected target that ends
-        // incomplete or cancelled without any record at all, so the report never omits it.
-        let message: const u8[:] = if state == targets::State.Cancelled {
-            "target was cancelled before coverage collection"
-        } else {
-            "target did not reach coverage collection"
-        };
-        coverage::add_failure(collector, label, coverage::TargetStatus.Failed, message, "",
-            coverage::Backend.Unknown);
     }
-}
 
 // A test run that ends before the target loop would leave a previous successful report in
 // place, looking current. With coverage enabled, publish the explicit incomplete zero-record
@@ -292,17 +286,17 @@ fn abandon_run(options: arguments::Options&, configured: bool) {
     var files: coverage::Span[>..] = [];
     var targets: coverage::TargetRecord[>..] = [];
     var collector = coverage::new_collector(coverage::CollectorConfig {
-            enabled: true,
-            configured: configured,
-            project: options.project,
-            output: options.coverage_output,
-            profile: arguments::profile_name(options.profile),
-            suite: selection::suite_name(options.suite),
-            filter: options.filter,
-            filtered: options.filter.len > 0 || options.suite != selection::Suite.All,
-            fail_fast: options.fail_fast,
-            strict: options.coverage_strict,
-        }, arena, hits, files, targets);
+        enabled: true,
+        configured: configured,
+        project: options.project,
+        output: options.coverage_output,
+        profile: arguments::profile_name(options.profile),
+        suite: selection::suite_name(options.suite),
+        filter: options.filter,
+        filtered: options.filter.len > 0 || options.suite != selection::Suite.All,
+        fail_fast: options.fail_fast,
+        strict: options.coverage_strict,
+    }, arena, hits, files, targets);
     coverage::finish_report(collector, 2, false, "run ended before any target executed");
 }
 
@@ -310,53 +304,53 @@ fn abandon_run(options: arguments::Options&, configured: bool) {
 // reuse the same ephemeral root pair while the cache directory is created exactly once.
 fn create_execution_lock(options: arguments::Options&, configuration: config::Configuration&,
     selected: i64[:], match_counts: i64[:], workspace: u8[>..]&) -> i32 {
-    var first_target_index: i64 = -2;
-    for target_index, offset in selected {
-        if match_counts[offset] > 0 {
-            first_target_index = target_index;
-            break;
+        var first_target_index: i64 = -2;
+        for target_index, offset in selected {
+            if match_counts[offset] > 0 {
+                first_target_index = target_index;
+                break;
+            }
         }
-    }
-    assert(first_target_index != -2);
-    let fd = staging::workspace(options.project, options.cache_root, workspace);
-    if fd < 0 {
-        if staging::contended(fd) {
-            write_stderr(
-                "ERROR: another goosetest run holds the execution lock; this run is incomplete and leaves the active run's coverage report untouched.\n");
+        assert(first_target_index != -2);
+        let fd = staging::workspace(options.project, options.cache_root, workspace);
+        if fd < 0 {
+            if staging::contended(fd) {
+                write_stderr(
+                    "ERROR: another goosetest run holds the execution lock; this run is incomplete and leaves the active run's coverage report untouched.\n");
+                return fd;
+            }
+            write_stderr(str("ERROR: workspace cache for project ", options.project, ": native error ",
+                -fd, "; check --cache-root, GOOSETEST_CACHE, XDG_CACHE_HOME and directory permissions. ",
+                "Run incomplete.\n"));
             return fd;
         }
-        write_stderr(str("ERROR: workspace cache for project ", options.project, ": native error ",
-            -fd, "; check --cache-root, GOOSETEST_CACHE, XDG_CACHE_HOME and directory permissions. ",
-            "Run incomplete.\n"));
         return fd;
     }
-    return fd;
-}
 
 fn run_selected_targets(options: arguments::Options&, configuration: config::Configuration&,
     inventory: discovery::Inventory&, execution: TargetExecution, results: targets::Result[:],
     collector: coverage::Collector&) {
-    for target_index, offset in execution.selected {
-        if execution.match_counts[offset] == 0 {
+        for target_index, offset in execution.selected {
+            if execution.match_counts[offset] == 0 {
+                let target = targets::selected_target(configuration, target_index, execution.workspace);
+                write_stdout(str("TARGET ", command::target_label(target), ": selection excluded; no compiler call\n"));
+                continue;
+            }
             let target = targets::selected_target(configuration, target_index, execution.workspace);
-            write_stdout(str("TARGET ", command::target_label(target), ": selection excluded; no compiler call\n"));
-            continue;
-        }
-        let target = targets::selected_target(configuration, target_index, execution.workspace);
-        write_stdout(cli_output::target_header(command::target_label(target),
-            arguments::profile_name(options.profile)));
-        let result = render_target(options, inventory, configuration, RenderInput {
+            write_stdout(cli_output::target_header(command::target_label(target),
+                arguments::profile_name(options.profile)));
+            let result = render_target(options, inventory, configuration, RenderInput {
                 target_index: target_index,
                 target: target
             }, collector);
-        let outcome = targets::from_execution(result.status, execution.executable_counts[offset],
-            result.continue_allowed);
-        results[offset] = outcome;
-        if !targets::should_continue(outcome, options.fail_fast) {
-            break;
+            let outcome = targets::from_execution(result.status, execution.executable_counts[offset],
+                result.continue_allowed);
+            results[offset] = outcome;
+            if !targets::should_continue(outcome, options.fail_fast) {
+                break;
+            }
         }
     }
-}
 
 fn preflight_target(
     options: arguments::Options&, inventory: discovery::Inventory&, configuration: config::Configuration&,
@@ -389,17 +383,26 @@ fn preflight_target(
     if options.command == arguments::Command.CheckMirror {
         return 0;
     }
-    let count = selection::count(manifest, arguments::selection_options(options));
-    executable = executable_count(manifest, arguments::selection_options(options));
-    if options.command == arguments::Command.Test && count > 0 {
-        if !valid_build_input(options, configuration, target_index) {
-            incomplete();
-            return -1;
+    let selection_opts = if options.command == arguments::Command.Fuzz {
+        selection::Options {
+            filter: options.filter,
+            suite: selection::Suite.Fuzz,
         }
-        if !command::preflight(options, configuration, target_index, target) {
-            incomplete();
-            return -1;
-        }
+    } else {
+        arguments::selection_options(options)
+    };
+    let count = selection::count(manifest, selection_opts);
+    executable = executable_count(manifest, selection_opts);
+    if (options.command == arguments::Command.Test || options.command == arguments::Command.Fuzz)
+        && count > 0 {
+            if !valid_build_input(options, configuration, target_index) {
+                incomplete();
+                return -1;
+            }
+            if !command::preflight(options, configuration, target_index, target) {
+                incomplete();
+                return -1;
+            }
     }
     return count;
 }
@@ -418,33 +421,33 @@ fn executable_count(manifest: discovery::Manifest&, selected: selection::Options
 // missing or symlinked path fails the run with an untouched working tree.
 fn valid_build_input(options: arguments::Options&, configuration: config::Configuration&,
     target_index: i64) -> bool {
-    if target_index < 0 {
+        if target_index < 0 {
+            return true;
+        }
+        let build = config::target_build(configuration, configuration.targets[target_index]);
+        if build.len == 0 {
+            return true;
+        }
+        let project = filesystem::open_root(options.project);
+        if project < 0 {
+            write_stderr(str("ERROR: project directory for target build ", build, ": native error ",
+                -project, "\n"));
+            return false;
+        }
+        let found = filesystem::kind(project, build);
+        let closed = filesystem::close_project(project);
+        if found != filesystem::FILE {
+            write_stderr(str("ERROR: target build ", build,
+                " must be a regular file inside the project.\n"));
+            return false;
+        }
+        if closed != 0 {
+            write_stderr(str("ERROR: project directory release for target build ", build,
+                ": native error ", -closed, "\n"));
+            return false;
+        }
         return true;
     }
-    let build = config::target_build(configuration, configuration.targets[target_index]);
-    if build.len == 0 {
-        return true;
-    }
-    let project = filesystem::open_root(options.project);
-    if project < 0 {
-        write_stderr(str("ERROR: project directory for target build ", build, ": native error ",
-            -project, "\n"));
-        return false;
-    }
-    let found = filesystem::kind(project, build);
-    let closed = filesystem::close_project(project);
-    if found != filesystem::FILE {
-        write_stderr(str("ERROR: target build ", build,
-            " must be a regular file inside the project.\n"));
-        return false;
-    }
-    if closed != 0 {
-        write_stderr(str("ERROR: project directory release for target build ", build,
-            ": native error ", -closed, "\n"));
-        return false;
-    }
-    return true;
-}
 
 fn render_target(
     options: arguments::Options&, inventory: discovery::Inventory&,
@@ -460,9 +463,9 @@ fn render_target(
     discovery::set_target_name(manifest, input.target.name);
     discovery::inspect_project(audit, manifest, inventory, input.target_index);
     return pipeline::run_locked(options, command::MirrorInputs {
-            manifest: manifest,
-            audit: audit,
-        }, configuration, input.target_index, input.target, collector);
+        manifest: manifest,
+        audit: audit,
+    }, configuration, input.target_index, input.target, collector);
 }
 
 fn render_report_target(

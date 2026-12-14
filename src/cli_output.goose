@@ -32,7 +32,9 @@ fn escaped(value: u8[:]) -> u8[>..] {
 fn case_line(manifest: discovery::Manifest&, entry: discovery::Case) -> u8[>..] {
     let suite = manifest.suites[entry.suite_index];
     var kind: const u8[:] = "unit";
-    if suite.kind == discovery::RootKind.Integration {
+    if entry.is_fuzz || suite.kind == discovery::RootKind.Fuzz {
+        kind = "fuzz";
+    } else if suite.kind == discovery::RootKind.Integration {
         kind = "integration";
     }
     return str(kind, "  ", discovery::manifest_text(manifest, entry.identity), "  (",
@@ -138,11 +140,11 @@ fn list_cases(manifest: discovery::Manifest&, selected: selection::Options, expl
 
 fn print_target_summary(options: arguments::Options&, configuration: config::Configuration&,
     selected: i64[:], results: targets::Result[:], status: i32) {
-    write_stdout(str("Target summary (profile ", arguments::profile_name(options.profile), "):\n"));
-    for target_index, offset in selected {
-        let target = targets::selected_target(configuration, target_index, "");
-        write_stdout(target_summary(command::target_label(target), arguments::profile_name(options.profile),
-            results[offset]));
+        write_stdout(str("Target summary (profile ", arguments::profile_name(options.profile), "):\n"));
+        for target_index, offset in selected {
+            let target = targets::selected_target(configuration, target_index, "");
+            write_stdout(target_summary(command::target_label(target), arguments::profile_name(options.profile),
+                results[offset]));
+        }
+        write_stdout(aggregate_status(status));
     }
-    write_stdout(aggregate_status(status));
-}

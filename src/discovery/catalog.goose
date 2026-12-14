@@ -16,20 +16,17 @@ struct IdentityIndex {
 fn discover(manifest: Manifest&, inventory: Inventory&, target_index: i64 = -1) {
     assert(manifest.suites.len == 0);
     if status(inventory) != 0 {
-        syntax_fail(manifest, inventory.error_path, SourceLocation {
-            }, SyntaxIssue.IncompleteInventory);
+        syntax_fail(manifest, inventory.error_path, SourceLocation {}, SyntaxIssue.IncompleteInventory);
         return;
     }
-    for file,
-    index in inventory.files {
+    for file, index in inventory.files {
         if target_index >= 0 && file.target != target_index {
             continue;
         }
         let path = path_text(inventory, file.path);
         if file.kind != RootKind.Source {
-            if !test_filename(path) {
-                syntax_fail(manifest, path, SourceLocation {
-                    }, SyntaxIssue.BadTestFilename);
+            if !suite_filename(path, file.kind) {
+                syntax_fail(manifest, path, SourceLocation {}, SyntaxIssue.BadTestFilename);
                 return;
             }
             parse_file(manifest, path, source_text(inventory, file), file.kind, index);
@@ -52,12 +49,11 @@ fn finish_manifest(manifest: Manifest&) {
         return;
     }
     var cases: IdentityIndex[>..] = [];
-    for entry,
-    index in manifest.cases {
+    for entry, index in manifest.cases {
         cases.push(IdentityIndex {
-                text: entry.identity,
-                index: index
-            });
+            text: entry.identity,
+            index: index
+        });
     }
     sort(cases) {
         a,
@@ -82,12 +78,11 @@ fn finish_manifest(manifest: Manifest&) {
 
 fn validate_namespaces(manifest: Manifest&) {
     var suites: IdentityIndex[>..] = [];
-    for suite,
-    index in manifest.suites {
+    for suite, index in manifest.suites {
         suites.push(IdentityIndex {
-                text: suite.namespace_name,
-                index: index
-            });
+            text: suite.namespace_name,
+            index: index
+        });
     }
     sort(suites) {
         a,

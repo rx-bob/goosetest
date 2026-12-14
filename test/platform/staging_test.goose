@@ -197,3 +197,18 @@ fn test_cache_reset_and_completion(outer: goosetest::Test&) {
     assert(filesystem::close_project(target_fd) == 0);
     assert(filesystem::close_project(fd) == 0);
 }
+
+fn test_ensure_dir_and_symlink(outer: goosetest::Test&) {
+    let scratch = selfhost::scratch(outer);
+    let nested = str(scratch, "/deep/bin");
+    assert(staging::ensure_dir(nested[..]) == 0);
+    assert(is_dir(nested));
+    let target = str(scratch, "/real-tool");
+    assert(write_file(target, "tool"));
+    let link = str(nested, "/hfuzz-gcc");
+    assert(staging::ensure_symlink(target[..], link[..]) == 0);
+    assert(file_exists(link));
+    // Replacing an existing symlink succeeds; overwriting a regular file is refused.
+    assert(staging::ensure_symlink(target[..], link[..]) == 0);
+    assert(staging::ensure_symlink(target[..], target[..]) != 0);
+}

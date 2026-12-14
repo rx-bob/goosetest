@@ -17,13 +17,11 @@ fn parse_file(
         return;
     }
     if manifest.suites.len >= manifest.limits.max_suites {
-        syntax_fail(manifest, path, SourceLocation {
-            }, SyntaxIssue.Suites);
+        syntax_fail(manifest, path, SourceLocation {}, SyntaxIssue.Suites);
         return;
     }
     if source.len > manifest.limits.max_total_bytes - manifest.scanned_bytes {
-        syntax_fail(manifest, path, SourceLocation {
-            }, SyntaxIssue.TotalBytes);
+        syntax_fail(manifest, path, SourceLocation {}, SyntaxIssue.TotalBytes);
         return;
     }
     manifest.scanned_bytes += source.len;
@@ -33,19 +31,18 @@ fn parse_file(
         syntax_fail(manifest, path, error.location, error.issue);
         return;
     }
-    let stored = own_text(manifest, path, path, SourceLocation {
-        });
+    let stored = own_text(manifest, path, path, SourceLocation {});
     if manifest.error.issue != SyntaxIssue.None {
         return;
     }
     let index = manifest.suites.len;
     manifest.suites.push(Suite {
-            path: stored,
-            first_case: manifest.cases.len,
-            source_file: source_file,
-            kind: kind,
-            ..
-        });
+        path: stored,
+        first_case: manifest.cases.len,
+        source_file: source_file,
+        kind: kind,
+        ..
+    });
     var context_aliases: Span[>..] = [];
     var parser = Parser {
         context_aliases: context_aliases,
@@ -68,8 +65,8 @@ fn parse_top_level(parser: Parser&) {
         } else {
             if !parser.prefix_started && has_metadata(parser.metadata)
                 && token.location.line > parser.metadata.end_line + 1 {
-                parse_error(parser, SyntaxIssue.OrphanAnnotation);
-                return;
+                    parse_error(parser, SyntaxIssue.OrphanAnnotation);
+                    return;
             }
             top_declaration(parser);
         }
@@ -87,8 +84,8 @@ fn top_comment(parser: Parser&) {
     let token = parser.tokens[parser.at];
     if has_metadata(parser.metadata) && (token.location.line > parser.metadata.end_line + 1
         || token.kind == TokenKind.BlockComment) {
-        parse_error(parser, SyntaxIssue.OrphanAnnotation);
-        return;
+            parse_error(parser, SyntaxIssue.OrphanAnnotation);
+            return;
     }
     if token.kind == TokenKind.LineComment {
         let body = comment_body(parser.source, token);
@@ -121,10 +118,10 @@ fn top_declaration(parser: Parser&) {
     }
     if text == "recursive" || text == "extern" || text == "export" || text == "simd" || text == "checkfree"
         || text == "trusted" || text == "coro" {
-        parser.prefix_bad = true;
-        parser.prefix_started = true;
-        parser.at += 1;
-        return;
+            parser.prefix_bad = true;
+            parser.prefix_started = true;
+            parser.at += 1;
+            return;
     }
     if parser.prefix_bad && parser.tokens[parser.at].kind == TokenKind.String {
         parser.at += 1;
@@ -233,7 +230,8 @@ fn parse_function(parser: Parser&) {
     }
     let spelling = token_text(parser.source, name);
     let is_test = test_name(spelling);
-    if !is_test && !hook_name(spelling) {
+    let is_fuzz = fuzz_name(spelling);
+    if !is_test && !is_fuzz && !hook_name(spelling) {
         if has_metadata(parser.metadata) {
             parse_error(parser, SyntaxIssue.OrphanAnnotation);
             return;
@@ -257,7 +255,11 @@ fn parse_function(parser: Parser&) {
         parse_error(parser, SyntaxIssue.TestSignature);
         return;
     }
-    if !is_test && !hook_signature(spelling, signature) {
+    if is_fuzz && !fuzz_signature(signature) {
+        parse_error(parser, SyntaxIssue.FuzzSignature);
+        return;
+    }
+    if !is_test && !is_fuzz && !hook_signature(spelling, signature) {
         parse_error(parser, SyntaxIssue.HookSignature);
         return;
     }
@@ -266,13 +268,18 @@ fn parse_function(parser: Parser&) {
         return;
     }
     if is_test {
-        append_case(parser, spelling, location, signature.count == 2);
+        append_case(parser, spelling, location, signature.count == 2, false, true);
+    } else if is_fuzz {
+        append_case(parser, spelling, location, false, true, signature.count == 2);
     } else {
         append_hook(parser, spelling, location, signature);
     }
 }
 
-fn append_case(parser: Parser&, name: u8[:], location: SourceLocation, fixture: bool) {
+fn append_case(
+    parser: Parser&, name: u8[:], location: SourceLocation, fixture: bool, fuzz: bool,
+    uses_context: bool
+) {
     let manifest .= parser.manifest;
     let suite .= manifest.suites[parser.suite_index];
     if !suite.has_namespace {
@@ -296,19 +303,20 @@ fn append_case(parser: Parser&, name: u8[:], location: SourceLocation, fixture: 
         return;
     }
     manifest.cases.push(Case {
-            suite_index: parser.suite_index,
-            name: stored_name,
-            identity: stored_id,
-            location: location,
-            uses_fixture: fixture,
-            has_display: parser.metadata.has_display,
-            display_name: parser.metadata.display_name,
-            disabled: parser.metadata.disabled,
-            disabled_reason: parser.metadata.disabled_reason,
-        });
+        suite_index: parser.suite_index,
+        name: stored_name,
+        identity: stored_id,
+        location: location,
+        uses_fixture: fixture,
+        is_fuzz: fuzz,
+        uses_context: uses_context,
+        has_display: parser.metadata.has_display,
+        display_name: parser.metadata.display_name,
+        disabled: parser.metadata.disabled,
+        disabled_reason: parser.metadata.disabled_reason,
+    });
     suite.case_count += 1;
-    parser.metadata = Metadata {
-    };
+    parser.metadata = Metadata {};
 }
 
 fn append_hook(parser: Parser&, name: u8[:], location: SourceLocation, signature: Signature) {

@@ -2,12 +2,15 @@
 namespace arguments;
 
 import src.discovery.selection;
+import src.fuzz.engine;
+import src.help;
 
 enum Command {
     None,
     List,
     CheckMirror,
-    Test
+    Test,
+    Fuzz
 }
 enum Pending {
     None,
@@ -20,7 +23,13 @@ enum Pending {
     RunTimeout,
     Filter,
     Suite,
-    Target
+    Target,
+    FuzzTime,
+    FuzzRuns,
+    FuzzEngine,
+    FuzzCc,
+    FuzzCorpus,
+    FuzzArtifacts
 }
 enum Profile {
     Debug,
@@ -58,29 +67,33 @@ struct Options {
     run_timeout_seen: bool = false,
     compile_timeout_seconds: i64 = 120,
     run_timeout_seconds: i64 = 120,
+    fuzz_time_seconds: i64 = 0,
+    fuzz_time_seen: bool = false,
+    fuzz_runs: i64 = 0,
+    fuzz_runs_seen: bool = false,
+    fuzz_engine: fuzz_engine::Engine = fuzz_engine::Engine.Auto,
+    fuzz_engine_seen: bool = false,
+    fuzz_cc: u8[..4096] = [],
+    fuzz_cc_seen: bool = false,
+    fuzz_corpus: u8[..4096] = [],
+    fuzz_corpus_seen: bool = false,
+    fuzz_artifacts: u8[..4096] = [],
+    fuzz_artifacts_seen: bool = false,
+    no_sanitizers: bool = false,
     error: const u8[:] = "",
 }
 
 fn profile_name(profile: Profile) -> const u8[:] {
-    if profile == Profile.Optimized {
-        return "optimized";
-    }
-    return "debug";
+    return if profile == Profile.Optimized { "optimized" } else { "debug" };
 }
 
 fn selection_options(options: Options&) -> selection::Options {
-    return selection::Options {
-        filter: options.filter,
-        suite: options.suite
-    };
+    return selection::Options { filter: options.filter, suite: options.suite };
 }
 
 fn new_options(project: u8[>..]&) -> Options {
     assert(project.len == 0);
-    return Options {
-        project: project,
-        ..
-    };
+    return Options { project: project, .. };
 }
 
 fn consume(options: Options&, value: u8[:]) {
@@ -91,7 +104,7 @@ fn consume(options: Options&, value: u8[:]) {
         consume_value(options, value);
         return;
     }
-    if value == "list" || value == "check-mirror" || value == "test" {
+    if value == "list" || value == "check-mirror" || value == "test" || value == "fuzz" {
         consume_command(options, value);
         return;
     }
@@ -160,9 +173,39 @@ fn consume_option(options: Options&, value: u8[:]) {
             options.error = "--help may occur only once";
         }
         options.help = true;
-    } else {
-        options.error = "unknown argument; supported commands are list, check-mirror and test";
+    } else if !consume_fuzz_option(options, value) {
+        options.error = "unknown argument; supported commands are list, check-mirror, test and fuzz";
     }
+}
+
+fn consume_fuzz_option(options: Options&, value: u8[:]) -> bool {
+    if value == "--fuzz-time-seconds" {
+        expect_value(options, Pending.FuzzTime, options.fuzz_time_seen);
+        options.fuzz_time_seen = true;
+    } else if value == "--fuzz-runs" {
+        expect_value(options, Pending.FuzzRuns, options.fuzz_runs_seen);
+        options.fuzz_runs_seen = true;
+    } else if value == "--fuzz-engine" {
+        expect_value(options, Pending.FuzzEngine, options.fuzz_engine_seen);
+        options.fuzz_engine_seen = true;
+    } else if value == "--fuzz-cc" {
+        expect_value(options, Pending.FuzzCc, options.fuzz_cc_seen);
+        options.fuzz_cc_seen = true;
+    } else if value == "--fuzz-corpus" {
+        expect_value(options, Pending.FuzzCorpus, options.fuzz_corpus_seen);
+        options.fuzz_corpus_seen = true;
+    } else if value == "--fuzz-artifacts" {
+        expect_value(options, Pending.FuzzArtifacts, options.fuzz_artifacts_seen);
+        options.fuzz_artifacts_seen = true;
+    } else if value == "--no-sanitizers" {
+        if options.no_sanitizers {
+            options.error = "--no-sanitizers may occur only once";
+        }
+        options.no_sanitizers = true;
+    } else {
+        return false;
+    }
+    return true;
 }
 
 fn expect_value(options: Options&, pending: Pending, seen: bool) {
@@ -180,6 +223,8 @@ fn consume_command(options: Options&, value: u8[:]) {
         options.command = Command.List;
     } else if value == "check-mirror" {
         options.command = Command.CheckMirror;
+    } else if value == "fuzz" {
+        options.command = Command.Fuzz;
     } else {
         options.command = Command.Test;
     }
@@ -190,17 +235,11 @@ fn consume_value(options: Options&, value: u8[:]) {
     options.pending = Pending.None;
     if pending == Pending.Filter {
         consume_filter(options, value);
-        return;
-    }
-    if pending == Pending.Suite {
+    } else if pending == Pending.Suite {
         consume_suite(options, value);
-        return;
-    }
-    if pending == Pending.Target {
+    } else if pending == Pending.Target {
         consume_target(options, value);
-        return;
-    }
-    if pending == Pending.Profile {
+    } else if pending == Pending.Profile {
         if value == "debug" {
             options.profile = Profile.Debug;
         } else if value == "optimized" {
@@ -208,17 +247,35 @@ fn consume_value(options: Options&, value: u8[:]) {
         } else {
             options.error = "--profile must be debug or optimized";
         }
-        return;
-    }
-    if pending == Pending.CacheRoot {
+    } else if pending == Pending.CacheRoot {
         consume_cache_root(options, value);
+    } else if pending == Pending.CompileTimeout || pending == Pending.RunTimeout
+        || pending == Pending.FuzzTime {
+            consume_timeout(options, pending, value);
+    } else if pending == Pending.FuzzRuns {
+        consume_fuzz_runs(options, value);
+    } else if pending == Pending.FuzzEngine {
+        if fuzz_engine::valid_engine_name(value) {
+            options.fuzz_engine = fuzz_engine::parse_engine(value);
+        } else {
+            options.error = "--fuzz-engine must be auto, libfuzzer or honggfuzz";
+        }
+    } else {
+        consume_path_value(options, pending, value);
+    }
+}
+
+fn consume_fuzz_runs(options: Options&, value: u8[:]) {
+    if value.len == 0 || (value.len >= 2 && value[..2] == "--") {
+        options.error = "--fuzz-runs requires a positive integer";
         return;
     }
-    if pending == Pending.CompileTimeout || pending == Pending.RunTimeout {
-        consume_timeout(options, pending, value);
+    let count = parse_positive(value, 1000000000);
+    if count == 0 {
+        options.error = "--fuzz-runs must be an integer from 1 through 1000000000";
         return;
     }
-    consume_path_value(options, pending, value);
+    options.fuzz_runs = count;
 }
 
 fn consume_cache_root(options: Options&, value: u8[:]) {
@@ -249,6 +306,8 @@ fn consume_timeout(options: Options&, pending: Pending, value: u8[:]) {
         options.error = "timeout must be an integer from 1 through 86400 seconds";
     } else if pending == Pending.CompileTimeout {
         options.compile_timeout_seconds = seconds;
+    } else if pending == Pending.FuzzTime {
+        options.fuzz_time_seconds = seconds;
     } else {
         options.run_timeout_seconds = seconds;
     }
@@ -273,6 +332,12 @@ fn consume_path_value(options: Options&, pending: Pending, value: u8[:]) {
         options.project.append(value);
     } else if pending == Pending.CoverageOutput {
         options.coverage_output.append(value);
+    } else if pending == Pending.FuzzCc {
+        options.fuzz_cc.append(value);
+    } else if pending == Pending.FuzzCorpus {
+        options.fuzz_corpus.append(value);
+    } else if pending == Pending.FuzzArtifacts {
+        options.fuzz_artifacts.append(value);
     } else {
         options.compiler.append(value);
     }
@@ -341,32 +406,34 @@ fn consume_suite(options: Options&, value: u8[:]) {
         options.suite = selection::Suite.Unit;
     } else if value == "integration" {
         options.suite = selection::Suite.Integration;
+    } else if value == "fuzz" {
+        options.suite = selection::Suite.Fuzz;
     } else if value == "all" {
         options.suite = selection::Suite.All;
     } else {
-        options.error = "--suite must be unit, integration or all";
+        options.error = "--suite must be unit, integration, fuzz or all";
     }
 }
 
-fn timeout_seconds(value: u8[:]) -> i64 {
+fn parse_positive(value: u8[:], limit: i64) -> i64 {
     var result: i64 = 0;
     for byte in value {
-        if byte < '0' || byte > '9' || result > 8640 {
+        if byte < '0' || byte > '9' || result > limit / 10 {
             return 0;
         }
         result = result * 10 + (byte - '0');
-        if result > 86400 {
+        if result > limit {
             return 0;
         }
     }
     return result;
 }
 
-// Report identity defaults for a run that ends before finish() can apply them, such as a
-// usage error after the test command. Length, not the "seen" flags, decides: a failed
-// option value leaves the flag set but the buffer empty, and the report still needs the
-// documented default path. finish() applies the same defaults for every parsed invocation,
-// so the two paths cannot write to different paths.
+fn timeout_seconds(value: u8[:]) -> i64 {
+    return parse_positive(value, 86400);
+}
+
+// Report identity defaults for a run that ends before finish() can apply them.
 fn report_defaults(options: Options&) {
     if options.project.len == 0 {
         options.project.append(".");
@@ -385,32 +452,11 @@ fn finish(options: Options&) {
         return;
     }
     if options.command == Command.None && !options.help {
-        options.error = "a command is required: list, check-mirror or test";
+        options.error = "a command is required: list, check-mirror, test or fuzz";
         return;
     }
-    if options.command != Command.Test
-        && (options.compiler_seen || options.profile_seen || options.cache_root_seen || options.offline
-        || options.compile_timeout_seen || options.run_timeout_seen || options.fail_fast
-        || options.keep_generated) {
-        options.error = "compiler, profile, cache-root, offline, timeout, fail-fast and keep-generated require test";
-        return;
-    }
-    if options.command != Command.Test
-        && (options.coverage_output_seen || options.no_coverage_seen || options.coverage_strict_seen) {
-        options.error = "coverage options require test";
-        return;
-    }
-    if options.no_coverage_seen && (options.coverage_output_seen || options.coverage_strict_seen) {
-        options.error = "--no-coverage conflicts with --coverage-output and --coverage-strict";
-        return;
-    }
-    if options.command == Command.None && (options.target_count > 0 || options.target_all) {
-        options.error = "target selection requires list, check-mirror or test";
-        return;
-    }
-    if options.command != Command.List && options.command != Command.Test
-        && (options.filter_seen || options.suite_seen) {
-        options.error = "filter and suite options require list or test";
+    finish_command_checks(options);
+    if options.error.len > 0 {
         return;
     }
     if !options.compiler_seen {
@@ -419,52 +465,33 @@ fn finish(options: Options&) {
     report_defaults(options);
 }
 
+fn finish_command_checks(options: Options&) {
+    let runs_code = options.command == Command.Test || options.command == Command.Fuzz;
+    if !runs_code && (options.compiler_seen || options.cache_root_seen || options.offline
+        || options.compile_timeout_seen || options.run_timeout_seen || options.fail_fast
+        || options.keep_generated) {
+            options.error = "compiler, cache-root, offline, timeout, fail-fast and keep-generated require test or fuzz";
+    } else if options.command != Command.Test && options.profile_seen {
+        options.error = "--profile requires test";
+    } else if options.command != Command.Fuzz && (options.fuzz_time_seen || options.fuzz_runs_seen
+        || options.fuzz_engine_seen || options.fuzz_cc_seen || options.fuzz_corpus_seen
+        || options.fuzz_artifacts_seen || options.no_sanitizers) {
+            options.error = "fuzz options require fuzz";
+    } else if options.command != Command.Test
+        && (options.coverage_output_seen || options.no_coverage_seen || options.coverage_strict_seen) {
+            options.error = "coverage options require test";
+    } else if options.no_coverage_seen && (options.coverage_output_seen || options.coverage_strict_seen) {
+        options.error = "--no-coverage conflicts with --coverage-output and --coverage-strict";
+    } else if options.command == Command.None && (options.target_count > 0 || options.target_all) {
+        options.error = "target selection requires list, check-mirror, test or fuzz";
+    } else if options.command != Command.List && options.command != Command.Test
+        && options.command != Command.Fuzz && options.filter_seen {
+            options.error = "--filter requires list, test or fuzz";
+    } else if options.command != Command.List && options.command != Command.Test && options.suite_seen {
+        options.error = "--suite requires list or test";
+    }
+}
+
 fn help_text() -> const u8[:] {
-    return """
-Usage: goosetest <list|check-mirror|test> [--project PATH] [--help]
-       goosetest --help
-
-list          List selected stable IDs, source locations, kinds and disabled reasons.
-test          Discover, generate, compile and execute.
-check-mirror  Validate full layout and declarations; report file correspondence.
---project     Project directory; defaults to current directory. May precede command.
---target NAME                 Select a configured target; repeatable. --target all selects all.
---compiler PATH                Test compiler executable; default goose, resolved through PATH.
---profile debug|optimized      Compiler profile for test; default debug.
---cache-root PATH              Test workspace cache base; default GOOSETEST_CACHE or user cache.
---offline                      Test only: do not fetch missing compiler dependencies.
-The cache base must be absolute; the per-project key is sha256(realpath(project)).
---compile-timeout-seconds N     Compilation deadline; default 120 seconds.
---run-timeout-seconds N         Execution deadline; default 120 seconds.
-Timeouts accept integers 1 through 86400; termination grace is 1 second.
---filter TEXT                  Literal stable-ID substring for list/test; default empty (all).
---suite unit|integration|all    Case kind for list/test; default all.
---fail-fast                    Test only: finish case/suite cleanup, then stop further bodies.
---keep-generated               Test only: keep .goosetest_runner.goose after the build and print its path.
---coverage-output PATH         Test only: report path; default coverage/goose.json.
---no-coverage                  Test only: disable coverage collection and report writing.
---coverage-strict              Test only: coverage failure exits 2; default warns and preserves status.
-Coverage is on by default for test; failures warn unless --coverage-strict.
-Coverage builds use a separate compiler cache partition; toggling --no-coverage may rebuild.
-Filter text is at most 4096 bytes; an explicit empty filter matches all IDs.
---help        Show help; other arguments must still be valid. No project is scanned.
-
-Legacy layout requires src/ and test/ mirrors; integration/ is optional.
-Configured projects declare test roots and strict/off mirror policy in goosetest.json.
-Each admitted suite needs a test; configured ordinary helpers stay importable but are not discovered.
-Put shared helpers in test_support/. No authored root entry is required or audited; the ephemeral runner is never discovered.
-Selection never weakens discovery or typechecking within a selected target. list and check-mirror never compile or run tests.
-Configured target names are sorted bytewise for output and execution. Unselected target roots and sidecars are not compiled.
-Only @DisplayName and @Disabled metadata are supported; disabled cases compile but never execute.
-
-Default finite limits (bytes unless stated):
-Filesystem: 65536 entries, depth 64, 4096 per path, 8388608 retained path bytes,
-1048576 per file, 67108864 total source bytes. Symlinks under scanned roots are errors.
-Syntax: 1048576 per file, 67108864 total, 262144 tokens/file, nesting 128,
-4096 suites, 65536 cases, 8388608 retained metadata bytes.
-Discovery limits are fixed. goosetest.json is bounded and validated across all configured targets.
-Exit: 0 valid list/audit/help or completed passing tests; 1 executed assertion failures;
-2 usage, discovery, generation, compilation, process, deadline or incomplete-run error.
-Cancellation preserves conventional interruption status. Mirror counts are not code coverage.
-""";
+    return help::text();
 }
